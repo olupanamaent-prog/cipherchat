@@ -920,6 +920,28 @@ function relayCallSignal(ws, msg) {
 
   if (!call) return;
   if (!call.participants.has(ws.userId)) return;
+
+  // Recording consent signals stay inside the active call. No recording data
+  // passes through the relay; only request, answer, start, and stop notices.
+  if (kind === 'record-request' || kind === 'record-response' || kind === 'record-start' || kind === 'record-stop') {
+    if (!call.joined.has(ws.userId)) return;
+    const targets = [];
+    const hasTarget = typeof msg.to === 'string' && msg.to.length > 0;
+    if (hasTarget) {
+      if (call.participants.has(msg.to) && msg.to !== ws.userId) targets.push(msg.to);
+    } else if (kind !== 'record-response') {
+      for (const id of call.joined) {
+        if (id !== ws.userId) targets.push(id);
+      }
+    }
+    for (const id of targets) {
+      const payload = { ...base, kind };
+      if (kind === 'record-response') payload.allow = msg.allow === true;
+      sendToUser(id, payload);
+    }
+    return;
+  }
+
   const isGroup = call.kind === 'group';
   const pickPeer = () => {
     if (typeof msg.to === 'string' && call.participants.has(msg.to) && msg.to !== ws.userId) return msg.to;

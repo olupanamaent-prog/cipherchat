@@ -288,10 +288,21 @@ Proxy limits:
 - **One-hour history:** The browser removes messages, files, and call records
   after 60 minutes. The relay deletes queued messages and files on the same
   timer. Sender resends ciphertext if delivery is not acknowledged.
-- **Calls:** WebRTC audio, peer-to-peer, encrypted with DTLS-SRTP. One-to-one
-  calls use one connection. Group calls (up to 6 people) use a direct encrypted
-  connection between each pair of participants. The relay only passes setup
-  signaling. No STUN or TURN server is used.
+- **Calls:** WebRTC audio, encrypted with DTLS-SRTP. One-to-one calls use one
+  connection. Group calls (up to 6 people) use an encrypted connection between
+  each pair of participants. The relay only passes setup signaling. In
+  **Settings → Network & privacy → Call relay (STUN / TURN)** you can add
+  `stun:`, `stuns:`, `turn:` or `turns:` addresses and a TURN username and
+  password. TURN forwards call audio when a direct connection is blocked. The
+  TURN password is saved only in that browser and sent only to that relay.
+  Without a relay, no STUN or TURN server is used.
+- **Call recording consent:** nobody can record inside Cipher without consent.
+  A record button asks every other person in the call. Each person gets an
+  Allow / Deny prompt with a warning. If anyone denies, recording does not
+  start. While recording is on, all people in the call see a red warning
+  banner. A new person who joins a group call stops the recording. The
+  recording is mixed on the recorder's device and saved there. Cipher cannot
+  detect recording done outside the app, with another device or app.
 - **File and link checks:** Before sending or showing a file, the browser
   checks the extension, magic bytes, and known dangerous markers. It blocks
   executables, scripts, archives, macro documents, active PDFs, and HTML files.
@@ -340,20 +351,32 @@ limits are real:
   on a separate engine. **Accept any files** turns off the type check on the
   sending and receiving sides. A dangerous file can then pass with only a
   warning. Open files with normal caution.
-- **View once is not a guarantee.** The browser removes the item after one
-  view, but the receiver can still capture the screen, take a photo of it, or
-  record the audio with another device. The receiver's device is not under your
-  control.
+- **View once and recording are not guarantees.** The browser removes a view
+  once item after one view, but the receiver can still capture the screen, take
+  a photo of it, or record the audio with another device. The receiver's device
+  is not under your control. Recording consent works only inside the Cipher
+  app. Cipher cannot see or stop a voice recorder, a second phone, or screen
+  recording software on the other device.
+- **Cipher cannot detect or block malware or spy apps.** A web page can only
+  see its own page. It cannot list other apps, scan the device, or remove
+  spyware. Cipher blocks itself when the page is not on HTTPS, and the safety
+  guide lists steps to check a phone or computer. If you think a device has
+  spyware, stop using Cipher on it until it is clean.
 - **Your profile is stored on the server.** Your username, profile picture,
   status text, status privacy choice, and selected contact IDs are saved in the
   account database until you erase the account. Any signed-in account can see
   your username and profile picture. The server enforces who can see your
   online state and status text, but it sees those values too.
-- **Calls need a direct network path.** Without STUN/TURN, calls work on the
-  same network and on many home networks, but some strict NAT or firewall setups
-  will fail. Group calls need a working direct connection between each pair of
-  participants, so more people means more chances of a failed connection.
-  WebRTC also shows each peer's IP address to the other participants.
+- **Calls may need a relay.** Without STUN/TURN, calls work on the same network
+  and on many home networks, but some strict NAT or firewall setups will fail.
+  A TURN relay set in Settings helps in those cases. Group calls need a working
+  connection between each pair of participants, so more people means more
+  chances of a failed connection. WebRTC also shows each peer's IP address to
+  the other participants, and a TURN relay sees your IP address and when you
+  call. It does not see decrypted call audio.
+- **Screenshots and outside recording cannot be stopped.** Anyone in a chat or
+  call can copy text, take a screenshot, or record the screen or audio with
+  another device. No app can prevent that.
 - **No multi-device sync and no backup.** The account lives on one browser. If
   you lose the device or forget the password, the account cannot be recovered.
 - **Usernames are public.** Anyone can look up a username or email with an
@@ -380,10 +403,10 @@ npm test
 The tests cover crypto round trips and tampering, safety numbers, password
 strength, file and link scanners (including the accept-any option), server
 registration with usernames, login, username and email lookup, profiles and
-status privacy, relay, direct and group call signaling, wipe cookie, rate
-limits, WebSocket behavior, proxy rule matching (whitelist, ban list, and banned
-locations), and the privacy proxy (CORS, location header, API forwarding, and
-WebSocket forwarding).
+status privacy, relay, direct and group call signaling, call recording consent
+signaling, wipe cookie, rate limits, WebSocket behavior, proxy rule matching
+(whitelist, ban list, and banned locations), and the privacy proxy (CORS,
+location header, API forwarding, and WebSocket forwarding).
 
 - `server/index.js` — HTTP + WebSocket relay, SQLite accounts, TLS support
 - `proxy/server.js` — optional privacy proxy for `/api/*` and `/ws`

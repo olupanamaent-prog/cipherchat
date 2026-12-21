@@ -557,6 +557,41 @@ test('Cipher server security and relay behaviour', async (t) => {
     }
   });
 
+  await t.test('call recording consent signals stay inside the call', async () => {
+    const callId = randomId();
+    aliceWs.send({ type: 'call', to: bob.id, callId, kind: 'offer', sdp: 'v=0\r\no=- 5 5 IN IP4 127.0.0.1\r\n' });
+    await bobWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'offer');
+    bobWs.send({ type: 'call', to: alice.id, callId, kind: 'answer', sdp: 'v=0\r\no=- 5 6 IN IP4 127.0.0.1\r\n' });
+    await aliceWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'answer');
+
+    // A recording request aimed at someone outside the call is dropped.
+    aliceWs.send({ type: 'call', to: randomId(), callId, kind: 'record-request' });
+    await sleep(80);
+    assert.equal(bobWs.has((m) => m.type === 'call' && m.kind === 'record-request'), false);
+
+    aliceWs.send({ type: 'call', to: bob.id, callId, kind: 'record-request' });
+    const request = await bobWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'record-request');
+    assert.equal(request.from, alice.id);
+
+    bobWs.send({ type: 'call', to: alice.id, callId, kind: 'record-response', allow: false });
+    const response = await aliceWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'record-response');
+    assert.equal(response.from, bob.id);
+    assert.equal(response.allow, false);
+
+    aliceWs.send({ type: 'call', to: bob.id, callId, kind: 'record-start' });
+    await bobWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'record-start' && m.from === alice.id);
+    aliceWs.send({ type: 'call', to: bob.id, callId, kind: 'record-stop' });
+    await bobWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'record-stop' && m.from === alice.id);
+
+    // Recording notices for another call ID are not routed into this call.
+    aliceWs.send({ type: 'call', to: bob.id, callId: randomId(), kind: 'record-stop' });
+    await sleep(80);
+    assert.equal(bobWs.has((m) => m.type === 'call' && m.kind === 'record-stop' && m.callId !== callId), false);
+
+    aliceWs.send({ type: 'call', to: bob.id, callId, kind: 'end' });
+    await bobWs.next((m) => m.type === 'call' && m.callId === callId && m.kind === 'end');
+  });
+
   await t.test('profiles, status privacy, and group call signaling', async () => {
     const defaultProfile = await api('/api/profile', { token: alice.token });
     assert.equal(defaultProfile.status, 200);

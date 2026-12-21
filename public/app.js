@@ -46,6 +46,7 @@ const ATTEMPTS_KEY = 'cipher.attempts.v1';
 const PROXY_KEY = 'cipher.proxy.v1';
 const PROXY_RULES_KEY = 'cipher.proxy.rules.v1';
 const ANY_FILES_KEY = 'cipher.files.any.v1';
+const TURN_KEY = 'cipher.turn.v1';
 const DB_NAME = 'cipher-vault';
 const DB_STORE = 'kv';
 const VAULT_RECORD = 'vault';
@@ -380,6 +381,49 @@ function restartConnectionForProxy() {
   state.wsAttempts = 0;
   closeWs();
   if (state.screen === 'app' && state.session) connectWs();
+}
+
+// ---------- Optional STUN/TURN relay for calls ----------
+
+function readTurnConfig() {
+  const raw = storageGet(TURN_KEY);
+  const empty = { urls: [], username: '', credential: '' };
+  if (!raw) return empty;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return empty;
+    return {
+      urls: Array.isArray(data.urls) ? data.urls.filter((item) => typeof item === 'string').slice(0, 12) : [],
+      username: typeof data.username === 'string' ? data.username.slice(0, 256) : '',
+      credential: typeof data.credential === 'string' ? data.credential.slice(0, 256) : '',
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function isValidIceUrl(value) {
+  const text = String(value || '').trim();
+  if (!text || text.length > 400) return false;
+  if (!/^(stun|stuns|turn|turns):/i.test(text)) return false;
+  if (/\s/.test(text)) return false;
+  try {
+    new URL(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildIceServers() {
+  const config = readTurnConfig();
+  if (!config.urls.length) return [];
+  const server = { urls: config.urls };
+  if (config.username || config.credential) {
+    server.username = config.username;
+    server.credential = config.credential;
+  }
+  return [server];
 }
 
 function sanitizeDisplayName(value) {
@@ -2690,6 +2734,160 @@ function infoRow(iconName, title, text) {
   );
 }
 
+async function runDeviceSafetyCheck() {
+  const box = document.getElementById('safety-check-results');
+  if (!box) return;
+  clearNode(box);
+  const add = (kind, text) => box.append(el('div', { class: `safety-check ${kind}`, text }));
+  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
+  const secure = location.protocol === 'https:' || Boolean(globalThis.isSecureContext) || local;
+  add(
+    secure ? 'ok' : 'bad',
+    secure
+      ? 'Connection: the page uses HTTPS, so traffic is encrypted on the way to the server.'
+      : 'Connection: the page does not use HTTPS. Do not sign in. Close this page.',
+  );
+  add(
+    globalThis.crypto?.subtle ? 'ok' : 'bad',
+    globalThis.crypto?.subtle
+      ? 'Encryption tools: Web Crypto is available in this browser.'
+      : 'Encryption tools: Web Crypto is not available. Do not use Cipher in this browser.',
+  );
+  add(
+    window.top === window.self ? 'ok' : 'warn',
+    window.top === window.self
+      ? 'Window: Cipher runs in its own window, not inside another page.'
+      : 'Window: Cipher is shown inside another page. This is unusual. Close it and open the server address directly.',
+  );
+  add(
+    state.screen === 'app' ? 'ok' : 'warn',
+    state.screen === 'app'
+      ? 'Auto-lock: on. Cipher locks after 30 seconds without activity, and erases all data after 3 wrong passwords.'
+      : 'Auto-lock: the vault is locked right now.',
+  );
+  if (navigator.permissions?.query) {
+    for (const [name, label] of [
+      ['microphone', 'Microphone'],
+      ['camera', 'Camera'],
+    ]) {
+      try {
+        const status = await navigator.permissions.query({ name });
+        if (status.state === 'granted') {
+          add(
+            state.call ? 'ok' : 'warn',
+            state.call
+              ? `${label} permission: allowed for the current call. Cipher uses it only during calls and voice notes.`
+              : `${label} permission: allowed in this browser. Cipher needs it only during calls and voice notes. Reset it in your browser site settings if you do not need it.`,
+          );
+        } else {
+          add('ok', `${label} permission: ${status.state}. Cipher asks only when a call or voice note needs it.`);
+        }
+      } catch {
+        /* this browser does not report this permission */
+      }
+    }
+  }
+  add(
+    'warn',
+    'Malware and spy apps: Cipher cannot see, scan, block, or remove other apps or programs on this device. A web page cannot do that. If you think a device has spyware, stop using Cipher on it until it is clean.',
+  );
+}
+
+function openSafetyGuideModal() {
+  const results = el('div', { class: 'safety-check-list', attrs: { id: 'safety-check-results' } });
+  const checkBtn = el(
+    'button',
+    { class: 'btn btn-primary btn-xs', type: 'button' },
+    icon('shield-check'),
+    el('span', { text: 'Check this device' }),
+  );
+  checkBtn.addEventListener('click', () => void runDeviceSafetyCheck());
+  const block = (title, ...children) => el('section', {}, el('h3', { text: title }), ...children);
+  const p = (text) => el('p', { text });
+  const ul = (...items) => el('ul', {}, ...items.map((text) => el('li', { text })));
+  const guide = el(
+    'div',
+    { class: 'safety-guide' },
+    block(
+      '1. Use a strong password',
+      p('Use a long password with letters, numbers, and symbols. Your password unlocks your vault on this device. Three wrong tries erase everything. There is no password reset.'),
+      p('Do not reuse a password from another site. Do not share it in a chat.'),
+    ),
+    block(
+      '2. Check your device for spy apps',
+      p('Cipher cannot detect, block, or remove malware or spy apps. A web page can only see its own page. It cannot read the list of apps or programs on your device. If you think a device has spyware, stop using Cipher on it until it is clean.'),
+      p('Use these steps to check a phone or computer:'),
+      ul(
+        'Install apps only from the official store or the official website of the maker.',
+        'On Android, open Settings, then Security, and check Play Protect, device admin apps, and accessibility services.',
+        'On Windows, run a full scan with Windows Security, and remove apps you do not know.',
+        'Keep the operating system and browser updated. Use a screen lock with a PIN you do not share.',
+        'Never type your Cipher password while a screen-sharing or remote-control session is active that you did not start.',
+      ),
+    ),
+    block(
+      '3. Run the device check',
+      p('This check looks only at what Cipher can see in this browser: HTTPS, encryption support, window, auto-lock, and microphone and camera permission. It cannot find spy apps.'),
+      el('div', { class: 'modal-actions' }, checkBtn),
+      results,
+    ),
+    block(
+      '4. Verify people before you trust them',
+      p('Open a contact and compare the 60-digit safety number in person, or by a phone call you trust. If the numbers match, no one sits in the middle of the chat. If they change without a reason, stop and check.'),
+    ),
+    block(
+      '5. What Cipher protects and what it does not',
+      ul(
+        'Protected: message text, files, and call audio between you and your contact, end to end.',
+        'Visible to the server or host: who talks to whom, when, message sizes, and IP addresses.',
+        'Visible to your contact: messages you send them. They can take a screenshot or use another device to record the screen or audio, and Cipher cannot detect that.',
+        'Your device: anyone with your unlocked device, browser, or password can read your chats.',
+        'Lost device or forgotten password: the account cannot be recovered.',
+      ),
+    ),
+    block(
+      '6. Calls and recording',
+      p('Cipher asks the other person before anyone records a call inside this app. The other person gets an Allow / Deny request, and a warning stays on screen while recording is on. If they deny, recording does not start.'),
+      p('Cipher cannot detect recording done outside this app, for example with another phone, a voice recorder, or screen recording software on the device. Do not say anything sensitive unless you trust the other side.'),
+    ),
+    block(
+      '7. Files and links',
+      p('Cipher blocks programs, scripts, archives, HTML files, and macro documents by default. This is a simple check, not antivirus. Do not turn on "Accept any files" unless you truly trust the sender. Open links only after you check where they go.'),
+    ),
+    block(
+      '8. If something feels wrong',
+      ul(
+        'Press Lock now, or close the tab, to lock the vault at once.',
+        'Block the contact in the chat.',
+        'Open Settings, then Danger zone, to erase the account and all data.',
+        'If your server or your Render or Neon account may be compromised, move to a new server and create a new account.',
+      ),
+    ),
+  );
+  openModal([modalHeader('How to use Cipher safely', 'Simple rules that protect you — and limits you should know.'), guide], 'safety-guide');
+  resetIdle();
+}
+
+function blockInsecureConnection() {
+  for (const node of document.querySelectorAll('.screen, #app-screen, #modal-root, #call-root, #lightbox-root')) {
+    node.classList.add('hidden');
+  }
+  const card = el(
+    'div',
+    { class: 'insecure-card', attrs: { role: 'alert' } },
+    icon('alert'),
+    el('h1', { text: 'Cipher blocked this connection' }),
+    el('p', {
+      text: `This page is not using HTTPS (${location.origin}). Without HTTPS, other people on the network can read what you type and your password.`,
+    }),
+    el('p', {
+      text: 'Open the HTTPS address of your Cipher server instead, for example https://cipherchat-dtlq.onrender.com. HTTP is allowed only on localhost for development.',
+    }),
+    el('p', { text: 'Cipher stopped here to protect you. Nothing was sent to the server.' }),
+  );
+  document.body.append(el('div', { class: 'insecure-block' }, card));
+}
+
 function watchContacts() {
   if (!state.vault || !state.wsReady) return;
   const ids = state.vault.contacts.filter((contact) => !contact.blocked).map((contact) => contact.id);
@@ -3393,6 +3591,100 @@ function openSettingsModal() {
     restartConnectionForProxy();
   });
 
+  const turnConfig = readTurnConfig();
+  const turnError = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const turnUrlsField = proxyRulesField({
+    id: 'settings-turn-urls',
+    label: 'Call relay addresses (STUN / TURN)',
+    placeholder: 'turn:turn.example.com:3478\nturns:turn.example.com:5349\nstun:stun.example.com:3478',
+    value: turnConfig.urls.join('\n'),
+    hint: 'Optional. One address per line. Use turn: or turns: for a relay that forwards call audio when a direct connection is blocked. stun: only helps find a direct route. Use a relay you trust: it can see your IP address and when you call, but call audio stays encrypted end to end.',
+  });
+  const turnUserField = modalField({
+    id: 'settings-turn-username',
+    label: 'TURN username',
+    maxLength: 256,
+    value: turnConfig.username,
+    hint: 'Only needed when your TURN relay asks for a login.',
+  });
+  const turnCredentialField = modalField({
+    id: 'settings-turn-credential',
+    label: 'TURN password',
+    type: 'password',
+    maxLength: 256,
+    value: turnConfig.credential,
+    hint: 'Saved only in this browser and sent only to your TURN relay.',
+  });
+  for (const input of [turnUrlsField.input, turnUserField.input, turnCredentialField.input]) {
+    input.addEventListener('input', () => hideError(turnError));
+  }
+  const saveTurnBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'submit' }, icon('globe'), el('span', { text: 'Save call relay' }));
+  const clearTurnBtn = el(
+    'button',
+    {
+      class: 'btn btn-secondary btn-xs',
+      type: 'button',
+      disabled: !turnConfig.urls.length && !turnConfig.username && !turnConfig.credential,
+      on: {
+        click: () => {
+          storageRemove(TURN_KEY);
+          closeModal();
+          toast('Call relay settings removed. Calls use direct connections only.', 'info');
+        },
+      },
+    },
+    icon('refresh'),
+    el('span', { text: 'Clear' }),
+  );
+  const turnForm = el(
+    'form',
+    { class: 'modal-form', attrs: { novalidate: true } },
+    el('div', { class: 'proxy-rules-head' }, icon('phone'), el('span', { text: 'Call relay (STUN / TURN)' })),
+    el('p', { class: 'field-hint', text: 'Changes apply to your next call. Without a relay, calls use direct connections only.' }),
+    turnUrlsField.field,
+    turnUserField.field,
+    turnCredentialField.field,
+    turnError,
+    el('div', { class: 'modal-actions' }, clearTurnBtn, saveTurnBtn),
+  );
+  turnForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    hideError(turnError);
+    const rawLines = turnUrlsField.input.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const urls = [...new Set(rawLines)];
+    const bad = urls.find((line) => !isValidIceUrl(line));
+    if (bad) {
+      showError(turnError, `Use addresses that start with stun:, stuns:, turn:, or turns:. Check: ${bad}`);
+      turnUrlsField.input.focus();
+      return;
+    }
+    if (urls.length > 12) {
+      showError(turnError, 'Add 12 relay addresses or fewer.');
+      turnUrlsField.input.focus();
+      return;
+    }
+    const username = turnUserField.input.value.trim();
+    const credential = turnCredentialField.input.value;
+    if ((username && !credential) || (!username && credential)) {
+      showError(turnError, 'Enter both the TURN username and the TURN password, or leave both empty.');
+      return;
+    }
+    if (!urls.length && (username || credential)) {
+      showError(turnError, 'Add a TURN address before you add a username or password.');
+      return;
+    }
+    if (urls.length || username || credential) {
+      storageSet(TURN_KEY, JSON.stringify({ urls, username, credential }));
+    } else {
+      storageRemove(TURN_KEY);
+    }
+    closeModal();
+    toast(urls.length ? 'Call relay saved. New calls will use it.' : 'Call relay cleared. Calls use direct connections only.', 'success');
+  });
+
   const currentRules = readProxyRules();
   const rulesError = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
   const whitelistField = proxyRulesField({
@@ -3488,6 +3780,7 @@ function openSettingsModal() {
     { class: 'settings-section' },
     el('div', { class: 'settings-title' }, icon('globe'), el('span', { text: 'Network & privacy' })),
     proxyForm,
+    turnForm,
     rulesForm,
   );
   const changeNativeServer = window.CipherAndroid?.changeServer
@@ -3559,6 +3852,19 @@ function openSettingsModal() {
   );
   const security = el('div', { class: 'settings-section' }, el('div', { class: 'settings-title', text: 'Security checklist' }), securityRows);
 
+  const guideBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('shield-check'), el('span', { text: 'Open safety guide' }));
+  guideBtn.addEventListener('click', openSafetyGuideModal);
+  const guideSection = el(
+    'div',
+    { class: 'settings-section' },
+    el('div', { class: 'settings-title' }, icon('shield-check'), el('span', { text: 'How to use Cipher safely' })),
+    el('p', {
+      class: 'field-hint',
+      text: 'What Cipher protects, what it cannot protect, and how to keep your account safe. Open the guide and run the device check.',
+    }),
+    el('div', { class: 'modal-actions' }, guideBtn),
+  );
+
   const eraseBtn = el('button', { class: 'btn btn-danger', type: 'button' }, icon('trash'), el('span', { text: 'Erase account & all data' }));
   eraseBtn.addEventListener('click', openConfirmEraseModal);
   const danger = el(
@@ -3572,7 +3878,7 @@ function openSettingsModal() {
   );
 
   openModal(
-    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, networkSection, security, danger],
+    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, networkSection, guideSection, security, danger],
     'settings',
   );
 }
@@ -3982,6 +4288,228 @@ function sendCallSignal(callSession, kind, extra = {}) {
   sendWs(signal);
 }
 
+// ---------- Call recording (consent first, then local capture) ----------
+
+function ensureCallRecord(callSession) {
+  if (!callSession.record) {
+    callSession.record = {
+      incoming: new Map(), // requester id -> 'pending' | 'allowed' | 'denied'
+      outgoing: null, // { pending: Set, approved: Set } while waiting for permission
+      recording: false,
+      recordingBy: null,
+      recorder: null,
+      recordCtx: null,
+    };
+  }
+  return callSession.record;
+}
+
+function requestCallRecording() {
+  const callSession = state.call;
+  if (!callSession) return;
+  const rec = ensureCallRecord(callSession);
+  if (rec.recording || rec.outgoing) return;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (typeof MediaRecorder === 'undefined' || !AudioCtor) {
+    toast('This browser cannot record calls.', 'error');
+    return;
+  }
+  const targets =
+    callSession.mode === 'group'
+      ? [...callSession.joined].filter((id) => id !== state.vault?.profile.id)
+      : [callSession.peerId];
+  if (!targets.length) {
+    toast('Wait until someone joins before you record.', 'info');
+    return;
+  }
+  rec.outgoing = { pending: new Set(targets), approved: new Set() };
+  for (const id of targets) sendCallSignal(callSession, 'record-request', { to: id });
+  renderCallOverlay();
+  toast('Recording needs permission. Waiting for the other person to allow it.', 'info', 4400);
+  resetIdle();
+}
+
+function respondToRecordingRequest(callSession, fromId, allow) {
+  const rec = ensureCallRecord(callSession);
+  if (rec.incoming.get(fromId) !== 'pending') return;
+  rec.incoming.set(fromId, allow ? 'allowed' : 'denied');
+  if (allow) rec.recordingBy = fromId;
+  sendCallSignal(callSession, 'record-response', { to: fromId, allow: Boolean(allow) });
+  toast(
+    allow
+      ? `${callPeerInfo(fromId).name} can now record this call. A warning stays on screen while recording is on.`
+      : `You declined recording for ${callPeerInfo(fromId).name}.`,
+    allow ? 'warn' : 'info',
+    4600,
+  );
+  renderCallOverlay();
+  resetIdle();
+}
+
+function startCallRecording(callSession) {
+  const rec = ensureCallRecord(callSession);
+  if (rec.recording) return;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (typeof MediaRecorder === 'undefined' || !AudioCtor || !callSession.localStream) {
+    rec.outgoing = null;
+    sendCallSignal(callSession, 'record-stop');
+    renderCallOverlay();
+    toast('This browser cannot record calls.', 'error');
+    return;
+  }
+  try {
+    const ctx = new AudioCtor();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const destination = ctx.createMediaStreamDestination();
+    ctx.createMediaStreamSource(callSession.localStream).connect(destination);
+    const remotes = [];
+    if (callSession.mode === 'group') {
+      for (const entry of callSession.peers.values()) if (entry.remoteStream) remotes.push(entry.remoteStream);
+    } else if (callSession.remoteStream) {
+      remotes.push(callSession.remoteStream);
+    }
+    for (const stream of remotes) {
+      try {
+        ctx.createMediaStreamSource(stream).connect(destination);
+      } catch {
+        /* ignore one bad stream */
+      }
+    }
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const mimeType =
+      candidates.find((type) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(type)) || '';
+    const recorder = mimeType
+      ? new MediaRecorder(destination.stream, { mimeType })
+      : new MediaRecorder(destination.stream);
+    const chunks = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size) chunks.push(event.data);
+    };
+    recorder.onstop = () => {
+      try {
+        ctx.close();
+      } catch {
+        /* ignore */
+      }
+      if (!chunks.length) return;
+      const type = recorder.mimeType || 'audio/webm';
+      const blob = new Blob(chunks, { type });
+      const url = URL.createObjectURL(blob);
+      const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const link = el('a', { href: url, download: `cipher-call-recording-${stamp}.${ext}` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast('Call recording saved to your device.', 'success', 4400);
+    };
+    recorder.start(1000);
+    rec.recording = true;
+    rec.recorder = recorder;
+    rec.recordCtx = ctx;
+    rec.outgoing = null;
+    sendCallSignal(callSession, 'record-start');
+    renderCallOverlay();
+    toast('Recording started. Everyone in this call can see it.', 'warn', 4400);
+  } catch {
+    rec.outgoing = null;
+    sendCallSignal(callSession, 'record-stop');
+    renderCallOverlay();
+    toast('Could not start recording on this device.', 'error');
+  }
+}
+
+function stopCallRecording(callSession, { notify = true } = {}) {
+  const rec = callSession?.record;
+  if (!rec || !rec.recording) return;
+  rec.recording = false;
+  if (notify) sendCallSignal(callSession, 'record-stop');
+  const recorder = rec.recorder;
+  rec.recorder = null;
+  rec.recordCtx = null;
+  try {
+    recorder?.stop();
+  } catch {
+    /* ignore */
+  }
+  if (state.call === callSession) renderCallOverlay();
+}
+
+function recordActionButton(callSession) {
+  const rec = callSession.record;
+  if (rec?.recording) {
+    const button = el('button', {
+      class: 'call-btn small record active',
+      type: 'button',
+      attrs: { 'aria-label': 'Stop recording this call', title: 'Stop recording' },
+    });
+    button.append(icon('record'));
+    button.addEventListener('click', () => {
+      stopCallRecording(callSession);
+      resetIdle();
+    });
+    return button;
+  }
+  if (rec?.outgoing) return null;
+  const button = el('button', {
+    class: 'call-btn small record',
+    type: 'button',
+    attrs: { 'aria-label': 'Ask to record this call', title: 'Record call (needs permission)' },
+  });
+  button.append(icon('record'));
+  button.addEventListener('click', requestCallRecording);
+  return button;
+}
+
+function callRecordNodes(callSession) {
+  const rec = callSession.record;
+  const nodes = [];
+  if (!rec) return nodes;
+  if (rec.recordingBy) {
+    nodes.push(
+      el(
+        'div',
+        { class: 'call-recording-banner', attrs: { role: 'status' } },
+        icon('record'),
+        el('span', { text: `${callPeerInfo(rec.recordingBy).name} is recording this call` }),
+      ),
+    );
+  }
+  if (rec.recording) {
+    nodes.push(
+      el(
+        'div',
+        { class: 'call-recording-banner', attrs: { role: 'status' } },
+        icon('record'),
+        el('span', { text: 'You are recording this call' }),
+      ),
+    );
+  }
+  for (const [fromId, status] of rec.incoming) {
+    if (status !== 'pending') continue;
+    const allow = el('button', { class: 'btn btn-primary btn-xs', type: 'button', text: 'Allow recording' });
+    const deny = el('button', { class: 'btn btn-secondary btn-xs', type: 'button', text: 'Deny' });
+    allow.addEventListener('click', () => respondToRecordingRequest(callSession, fromId, true));
+    deny.addEventListener('click', () => respondToRecordingRequest(callSession, fromId, false));
+    nodes.push(
+      el(
+        'div',
+        { class: 'call-record-request', attrs: { role: 'alert' } },
+        el('p', {
+          class: 'call-record-text',
+          text: `${callPeerInfo(fromId).name} wants to record this call. The recording is saved on their device.`,
+        }),
+        el('div', { class: 'call-record-actions' }, deny, allow),
+      ),
+    );
+  }
+  if (rec.outgoing) {
+    nodes.push(el('p', { class: 'call-record-wait', text: 'Waiting for permission to record…' }));
+  }
+  return nodes;
+}
+
 function closePeerEntry(entry) {
   if (!entry) return;
   if (entry.pc) {
@@ -4017,6 +4545,10 @@ function cleanupCall(callSession, { signalKind = null } = {}) {
   if (callSession.timer) {
     clearInterval(callSession.timer);
     callSession.timer = null;
+  }
+  if (callSession.record?.recording) {
+    sendCallSignal(callSession, 'record-stop');
+    stopCallRecording(callSession, { notify: false });
   }
   if (callSession.localStream) {
     for (const track of callSession.localStream.getTracks()) {
@@ -4116,6 +4648,8 @@ function renderGroupCallOverlay(callSession) {
       mute.append(icon(callSession.muted ? 'mic-off' : 'mic'));
       mute.addEventListener('click', toggleMute);
       actions.append(mute);
+      const recordBtn = recordActionButton(callSession);
+      if (recordBtn) actions.append(recordBtn);
     }
     const end = el('button', {
       class: 'call-btn decline',
@@ -4171,11 +4705,16 @@ function renderGroupCallOverlay(callSession) {
       class: 'group-call-count',
       text: `${callSession.joined.size} of ${callSession.participants.size} joined · up to ${MAX_GROUP_PEOPLE} people`,
     }),
+    ...callRecordNodes(callSession),
     list,
     actions,
     el('p', {
       class: 'call-note',
-      text: 'Group audio connects each pair of participants directly with WebRTC DTLS-SRTP. The relay only passes connection setup messages.',
+      text: 'Group audio connects each pair of participants with WebRTC DTLS-SRTP. A STUN/TURN relay set in Settings can forward audio when a direct connection is blocked. The relay only passes connection setup messages.',
+    }),
+    el('p', {
+      class: 'call-note',
+      text: 'Cipher asks permission before anyone records inside this app. It cannot detect recording done with another device or app.',
     }),
   );
   const backdrop = el(
@@ -4231,6 +4770,8 @@ function renderCallOverlay() {
       mute.append(icon(callSession.muted ? 'mic-off' : 'mic'));
       mute.addEventListener('click', toggleMute);
       actions.append(mute);
+      const recordBtn = recordActionButton(callSession);
+      if (recordBtn) actions.append(recordBtn);
     }
     const end = el('button', {
       class: 'call-btn decline',
@@ -4252,10 +4793,15 @@ function renderCallOverlay() {
     el('h2', { class: 'call-name', text: peer.name }),
     statusEl,
     el('div', { class: 'call-enc' }, icon('lock'), el('span', { text: 'End-to-end encrypted' })),
+    ...callRecordNodes(callSession),
     actions,
     el('p', {
       class: 'call-note',
-      text: 'Audio travels directly between devices with WebRTC DTLS-SRTP. The relay only passes connection setup messages.',
+      text: 'Audio travels between devices with WebRTC DTLS-SRTP. A STUN/TURN relay set in Settings can forward audio when a direct connection is blocked. The relay only passes connection setup messages.',
+    }),
+    el('p', {
+      class: 'call-note',
+      text: 'Cipher asks permission before anyone records inside this app. It cannot detect recording done with another device or app.',
     }),
   );
   const backdrop = el(
@@ -4276,7 +4822,7 @@ function flushPendingCandidates(callSession) {
 }
 
 function setupPeerConnection(callSession) {
-  const pc = new RTCPeerConnection({ iceServers: [] });
+  const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
   callSession.pc = pc;
   for (const track of callSession.localStream.getTracks()) pc.addTrack(track, callSession.localStream);
   pc.onicecandidate = (event) => {
@@ -4309,7 +4855,7 @@ function setupPeerConnection(callSession) {
 
 function ensureGroupPeer(callSession, peerId) {
   if (callSession.peers.has(peerId)) return callSession.peers.get(peerId);
-  const pc = new RTCPeerConnection({ iceServers: [] });
+  const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
   const entry = { pc, pendingCandidates: [], connected: false, audioEl: null };
   callSession.peers.set(peerId, entry);
   for (const track of callSession.localStream?.getTracks() || []) pc.addTrack(track, callSession.localStream);
@@ -4674,6 +5220,59 @@ async function handleCallSignal(message) {
   const current = state.call;
   const myId = state.vault?.profile.id;
 
+  if (
+    message.kind === 'record-request' ||
+    message.kind === 'record-response' ||
+    message.kind === 'record-start' ||
+    message.kind === 'record-stop'
+  ) {
+    if (!current || current.id !== message.callId) return;
+    if (current.mode === 'direct' && current.peerId !== message.from) return;
+    const rec = ensureCallRecord(current);
+    if (message.kind === 'record-request') {
+      if (current.mode === 'group' && (!current.joined.has(message.from) || !current.joined.has(myId))) return;
+      if (rec.incoming.get(message.from) === 'allowed') return;
+      rec.incoming.set(message.from, 'pending');
+      toast(`${callPeerInfo(message.from).name} wants to record this call.`, 'warn', 6500);
+      renderCallOverlay();
+      resetIdle();
+      return;
+    }
+    if (message.kind === 'record-response') {
+      if (!rec.outgoing || !rec.outgoing.pending.has(message.from)) return;
+      rec.outgoing.pending.delete(message.from);
+      const name = callPeerInfo(message.from).name;
+      if (message.allow !== true) {
+        const approved = [...rec.outgoing.approved];
+        rec.outgoing = null;
+        rec.recordingBy = null;
+        for (const id of approved) sendCallSignal(current, 'record-stop', { to: id });
+        sendCallSignal(current, 'record-stop', { to: message.from });
+        toast(`${name} declined call recording.`, 'info', 4400);
+        renderCallOverlay();
+        return;
+      }
+      rec.outgoing.approved.add(message.from);
+      if (rec.outgoing.pending.size === 0) startCallRecording(current);
+      else renderCallOverlay();
+      return;
+    }
+    if (message.kind === 'record-start') {
+      rec.recordingBy = message.from;
+      toast(`${callPeerInfo(message.from).name} started recording this call.`, 'warn', 5200);
+      renderCallOverlay();
+      return;
+    }
+    if (message.kind === 'record-stop') {
+      if (rec.recordingBy === message.from) {
+        rec.recordingBy = null;
+        toast(`${callPeerInfo(message.from).name} stopped recording.`, 'info', 3600);
+        renderCallOverlay();
+      }
+      return;
+    }
+  }
+
   if (message.kind === 'group-invite') {
     if (current) {
       if (current.id !== message.callId) sendWs({ type: 'call', to: message.from, callId: message.callId, kind: 'busy' });
@@ -4769,6 +5368,10 @@ async function handleCallSignal(message) {
       if (myId) current.participants.add(myId);
       for (const id of current.joined) current.participants.add(id);
       current.invitees = new Set([...current.participants].filter((id) => id !== myId && !current.joined.has(id)));
+      if (current.record?.recording) {
+        stopCallRecording(current);
+        toast('Recording stopped because a new person joined the call.', 'warn', 4400);
+      }
       if (message.from !== myId) {
         if (current.timeout) {
           clearTimeout(current.timeout);
@@ -4787,6 +5390,11 @@ async function handleCallSignal(message) {
       if (entry) {
         current.peers.delete(message.from);
         closePeerEntry(entry);
+      }
+      current.record?.incoming.delete(message.from);
+      if (current.record?.recordingBy === message.from) {
+        current.record.recordingBy = null;
+        toast(`${callPeerInfo(message.from).name} left the call. The recording warning was cleared.`, 'info', 4000);
       }
       if (current.direction === 'out' && current.joined.size <= 1 && current.invitees.size === 0) {
         toast('Everyone left the call.', 'info');
@@ -4927,6 +5535,7 @@ function bindEvents() {
   dom.signinEmail.addEventListener('input', () => hideError(dom.signinError));
   dom.signinPassword.addEventListener('input', () => hideError(dom.signinError));
   bindPasswordToggles();
+  $('#auth-safety-btn')?.addEventListener('click', openSafetyGuideModal);
 
   // Lock and wipe screens
   dom.unlockForm.addEventListener('submit', handleUnlock);
@@ -5070,6 +5679,10 @@ function bindEvents() {
 }
 
 function boot() {
+  if (!globalThis.isSecureContext) {
+    blockInsecureConnection();
+    return;
+  }
   buildEmojiPanel();
   bindEvents();
   setInterval(lockTick, 200);
