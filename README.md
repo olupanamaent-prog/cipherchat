@@ -68,7 +68,7 @@ string does not set it.
    git add .
    git commit -m "Initial Cipher server"
    git branch -M main
-   git remote add origin https://github.com/YOUR-NAME/cipherchat.git
+   git remote add origin https://github.com/olupanamaent-prog/cipherchat.git
    git push -u origin main
    ```
 
