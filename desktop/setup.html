@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>Cipher — Server connection</title>
+    <link rel="stylesheet" href="setup.css" />
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">Cipher</div>
+      <div class="tagline">Private messenger · Server connection</div>
+
+      <h1>Choose your Cipher server</h1>
+      <p class="lead">
+        Cipher is self-hosted. Enter the address of the Cipher server you want to use. Use HTTPS so your
+        password, messages, and calls stay protected on the network.
+      </p>
+
+      <form id="server-form" novalidate>
+        <label for="server-url">Server address</label>
+        <input
+          id="server-url"
+          type="url"
+          inputmode="url"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="https://cipher.example.com"
+          aria-describedby="server-help"
+        />
+        <p id="server-help" class="help">
+          HTTP is allowed only for localhost. Links from chats open in your normal browser.
+        </p>
+        <div id="setup-status" class="status" role="status" aria-live="polite"></div>
+        <div class="actions">
+          <button id="connect-btn" class="btn primary" type="submit">Connect</button>
+          <button id="local-btn" class="btn secondary" type="button">Use built-in local server</button>
+        </div>
+      </form>
+
+      <p class="note">
+        The built-in local server keeps accounts on this computer and works without internet. To chat with
+        people on other devices, host the Cipher server on a shared HTTPS address and connect to it here.
+      </p>
+    </main>
+    <script src="setup.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b141a" />
+    <meta name="description" content="Cipher is a private messenger with end-to-end encryption, a 30-second auto-lock, and one-hour disappearing history." />
+    <title>Cipher — Private messenger</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="Cipher" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <svg class="svg-sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.8 12.2 9-9m-3 3 3 3m-6 0 3 3"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+      <symbol id="i-phone-off" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.4 19.4 0 0 1-3.33-2.67M5.3 9.8a16 16 0 0 1-.3-.42 19.8 19.8 0 0 1-2.88-8.2A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="m2 2 20 20"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+      <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-check-check" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></symbol>
+      <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v3M8 22h8"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    </svg>
+
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+    <!-- Sign up / sign in -->
+    <section id="auth-screen" class="screen auth-screen">
+      <div class="auth-hero">
+        <div class="hero-glow glow-a" aria-hidden="true"></div>
+        <div class="hero-glow glow-b" aria-hidden="true"></div>
+        <header class="brand">
+          <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-shield-check"></use></svg></span>
+          <span class="brand-copy">
+            <span class="brand-word">Cipher</span>
+            <span class="brand-sub">Private messenger</span>
+          </span>
+        </header>
+
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-dot"></span> Private by design · Zero tracking</div>
+          <h1>Conversations that <em>leave no trace.</em></h1>
+          <p class="hero-lead">
+            A private messenger built around one idea: your words belong to you.
+            No ads. No analytics. No back door. Just encrypted conversations that vanish on time.
+          </p>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg></span>
+              <div>
+                <h3>End-to-end encryption</h3>
+                <p>Messages and calls are locked between you and your contact. Private keys never leave your device.</p>
+              </div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
+              <div>
+                <h3>30-second auto-lock</h3>
+                <p>Step away and Cipher locks itself. Three wrong passwords erase every chat, key, and all data.</p>
+              </div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
+              <div>
+                <h3>One-hour history</h3>
+                <p>Every message disappears an hour after it is sent — on this device and on the relay.</p>
+              </div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="#i-eye-off"></use></svg></span>
+              <div>
+                <h3>Zero data collection</h3>
+                <p>No ads, no analytics, no tracking cookies, and no third-party requests. Ever.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <footer class="hero-foot">
+          <span><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Private keys stay on your device</span>
+          <span><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> No back door</span>
+          <span><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> No password recovery</span>
+        </footer>
+      </div>
+
+      <div class="auth-panel">
+        <div class="auth-card" id="auth-card">
+          <div class="auth-tabs" role="tablist" aria-label="Account access">
+            <button class="auth-tab active" id="tab-signup" type="button" role="tab" aria-selected="true" aria-controls="signup-form" data-auth-tab="signup">Create account</button>
+            <button class="auth-tab" id="tab-signin" type="button" role="tab" aria-selected="false" aria-controls="signin-form" data-auth-tab="signin">Sign in</button>
+          </div>
+
+          <div class="auth-card-head">
+            <h2 id="auth-title">Create your private account</h2>
+            <p id="auth-subtitle">Choose a username and use any email — a temporary inbox is welcome. Your encryption keys are made on this device.</p>
+          </div>
+
+          <div id="auth-notice" class="notice hidden" role="status"></div>
+
+          <form id="signup-form" class="auth-form" novalidate>
+            <div class="field">
+              <label for="signup-username">Username</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-user"></use></svg>
+                <input id="signup-username" name="username" type="text" autocomplete="nickname" placeholder="e.g. calm_river_42" maxlength="20" spellcheck="false" autocapitalize="none" required />
+              </div>
+              <p class="field-hint">3–20 letters, numbers, or underscores. This is public and cannot be changed later.</p>
+            </div>
+
+            <div class="field">
+              <label for="signup-email">Email address</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-mail"></use></svg>
+                <input id="signup-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@temporary-inbox.com" maxlength="254" spellcheck="false" required />
+              </div>
+              <p class="field-hint">Any email works. Temporary and disposable inboxes are welcome.</p>
+            </div>
+
+            <div class="field">
+              <label for="signup-password">Password</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                <input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 4 characters" maxlength="128" required />
+                <button class="toggle-vis" type="button" data-toggle-password="signup-password" aria-label="Show password">
+                  <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+                </button>
+              </div>
+              <div class="strength" id="signup-strength" data-score="0">
+                <div class="strength-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                <div class="strength-meta">
+                  <span id="signup-strength-label">Password strength</span>
+                  <span id="signup-strength-hint">At least 4 characters, with letters and numbers</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="signup-confirm">Confirm password</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                <input id="signup-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="Type it once more" maxlength="128" required />
+              </div>
+            </div>
+
+            <div id="signup-error" class="form-error hidden" role="alert"></div>
+
+            <button class="btn btn-primary btn-block" id="signup-submit" type="submit">
+              <span>Create private account</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </button>
+
+            <div class="auth-warning">
+              <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+              <span><strong>No password reset.</strong> Your keys are wrapped with your password on this device only. If you forget it, three wrong tries erase everything.</span>
+            </div>
+          </form>
+
+          <form id="signin-form" class="auth-form hidden" novalidate>
+            <div class="field">
+              <label for="signin-email">Email address</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-mail"></use></svg>
+                <input id="signin-email" name="email" type="email" inputmode="email" autocomplete="username" placeholder="you@temporary-inbox.com" maxlength="254" spellcheck="false" required />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="signin-password">Password</label>
+              <div class="input-wrap">
+                <svg class="icon field-icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                <input id="signin-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" maxlength="128" required />
+                <button class="toggle-vis" type="button" data-toggle-password="signin-password" aria-label="Show password">
+                  <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+                </button>
+              </div>
+            </div>
+
+            <div id="signin-error" class="form-error hidden" role="alert"></div>
+
+            <button class="btn btn-primary btn-block" id="signin-submit" type="submit">
+              <span>Unlock Cipher</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </button>
+
+            <div class="auth-warning">
+              <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
+              <span><strong>Keys stay on this device.</strong> Sign in works only in the browser where you created your encrypted vault. A new device needs a new account.</span>
+            </div>
+          </form>
+
+          <p class="auth-legal">By continuing you agree to keep your password safe. Cipher has no back door and cannot recover your keys or history.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lock screen -->
+    <section id="lock-screen" class="screen lock-screen hidden" aria-labelledby="lock-title">
+      <div class="lock-card" id="lock-card">
+        <div class="lock-avatar-wrap">
+          <span class="avatar avatar-xl" id="lock-avatar">C</span>
+          <span class="lock-badge"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
+        </div>
+        <h1 id="lock-title">Vault locked</h1>
+        <p class="lock-email" id="lock-email"></p>
+
+        <form id="unlock-form" class="unlock-form" novalidate>
+          <div class="field">
+            <label for="unlock-password">Password</label>
+            <div class="input-wrap">
+              <svg class="icon field-icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+              <input id="unlock-password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" maxlength="128" required />
+              <button class="toggle-vis" type="button" data-toggle-password="unlock-password" aria-label="Show password">
+                <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+              </button>
+            </div>
+          </div>
+          <div id="unlock-error" class="form-error hidden" role="alert"></div>
+          <button class="btn btn-primary btn-block" id="unlock-submit" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+            <span>Unlock Cipher</span>
+          </button>
+        </form>
+
+        <div class="attempts" id="lock-attempts" aria-live="polite">
+          <div class="pips" id="lock-pips" aria-hidden="true"><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
+          <span id="lock-attempts-text">3 attempts left before everything is erased.</span>
+        </div>
+
+        <div class="lock-warning">
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+          <span>Three wrong passwords erase every chat, key, and all data on this device — and the account on the server.</span>
+        </div>
+      </div>
+      <p class="lock-foot"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg> Locks automatically after 30 seconds of inactivity</p>
+    </section>
+
+    <!-- Wiped screen -->
+    <section id="wiped-screen" class="screen wiped-screen hidden" aria-labelledby="wiped-title">
+      <div class="wiped-card">
+        <div class="wiped-icon"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></div>
+        <div class="eyebrow danger"><span class="eyebrow-dot"></span> Vault erased</div>
+        <h1 id="wiped-title">Everything is gone.</h1>
+        <p id="wiped-message">All chats, keys, and local data were erased.</p>
+        <div id="wiped-server" class="wiped-server hidden"></div>
+        <button id="wiped-retry" class="btn btn-secondary hidden" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+          <span>Retry server erase</span>
+        </button>
+        <button id="wiped-continue" class="btn btn-primary" type="button">
+          <span>Start fresh</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main app -->
+    <main id="app-screen" class="app hidden">
+      <aside class="sidebar" aria-label="Chats">
+        <header class="sidebar-head">
+          <button class="profile-btn" id="profile-btn" type="button" aria-label="Open settings" title="Settings">
+            <span class="avatar avatar-sm" id="me-avatar">C</span>
+          </button>
+          <div class="sidebar-title">
+            <span class="brand-word">Cipher</span>
+            <span class="brand-sub">Private messenger</span>
+          </div>
+          <div class="head-actions">
+            <button class="icon-btn" id="group-call-btn" type="button" aria-label="Start group call" title="Conference call">
+              <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>
+            </button>
+            <button class="icon-btn" id="add-contact-btn" type="button" aria-label="Add contact" title="New private chat">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+            </button>
+            <button class="icon-btn" id="settings-btn" type="button" aria-label="Settings" title="Settings">
+              <svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="search-row">
+          <div class="search-box">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="security-strip">
+          <span><svg class="icon" aria-hidden="true"><use href="#i-shield-check"></use></svg> End-to-end encrypted</span>
+          <span class="strip-dot" aria-hidden="true"></span>
+          <span>1h history</span>
+        </div>
+
+        <div id="chat-list" class="chat-list" role="list" aria-label="Conversations"></div>
+
+        <footer class="sidebar-foot">
+          <div class="lock-status">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span id="lock-countdown">Auto-lock in 30s</span>
+          </div>
+          <button class="lock-now-btn" id="lock-now-btn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+            Lock now
+          </button>
+        </footer>
+      </aside>
+
+      <section class="chat-pane" id="chat-pane" aria-label="Conversation">
+        <div id="chat-empty" class="chat-empty">
+          <div class="empty-visual" aria-hidden="true">
+            <span class="orbit orbit-one"></span>
+            <span class="orbit orbit-two"></span>
+            <span class="orbit-dot dot-one"></span>
+            <span class="orbit-dot dot-two"></span>
+            <span class="empty-lock"><svg class="icon"><use href="#i-lock"></use></svg></span>
+          </div>
+          <h2>Your private space</h2>
+          <p>Add someone by email to start a chat. Messages and calls are end-to-end encrypted, and everything disappears after one hour.</p>
+          <button class="btn btn-primary" id="empty-add-btn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>Add a contact</span>
+          </button>
+          <div class="empty-points">
+            <span><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg> Keys stay on device</span>
+            <span><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg> Auto-delete in 1 hour</span>
+            <span><svg class="icon" aria-hidden="true"><use href="#i-eye-off"></use></svg> No trackers</span>
+          </div>
+        </div>
+
+        <div id="chat-view" class="chat-view hidden">
+          <header class="chat-head">
+            <button class="icon-btn back-btn" id="back-btn" type="button" aria-label="Back to chats">
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+            </button>
+            <button class="chat-peer" id="chat-peer-btn" type="button" aria-label="Contact info">
+              <span class="avatar-holder">
+                <span class="avatar avatar-sm" id="chat-avatar">C</span>
+                <span class="avatar-dot hidden" id="chat-online-dot"></span>
+              </span>
+              <span class="chat-peer-text">
+                <span class="chat-name" id="chat-name">Contact</span>
+                <span class="chat-status" id="chat-status"></span>
+              </span>
+            </button>
+            <div class="chat-actions">
+              <button class="icon-btn" id="call-btn" type="button" aria-label="Start encrypted call" title="Encrypted call">
+                <svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg>
+              </button>
+              <button class="icon-btn" id="chat-info-btn" type="button" aria-label="Contact info" title="Contact info">
+                <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+              </button>
+            </div>
+          </header>
+
+          <div id="request-banner" class="request-banner hidden">
+            <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+            <span id="request-banner-text">New sender — not in your contacts. Verify their safety number before you share anything.</span>
+            <div class="request-actions">
+              <button class="btn btn-primary btn-xs" id="accept-request-btn" type="button">Accept</button>
+              <button class="btn btn-secondary btn-xs" id="block-request-btn" type="button">Block</button>
+            </div>
+          </div>
+
+          <div id="blocked-banner" class="blocked-banner hidden">
+            <svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg>
+            <span>You blocked this contact. Their new messages are ignored.</span>
+            <button class="btn btn-secondary btn-xs" id="unblock-btn" type="button">Unblock</button>
+          </div>
+
+          <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Messages" tabindex="0"></div>
+
+          <div id="compose-area" class="compose-area">
+            <div id="recording-bar" class="recording-bar hidden" role="status" aria-live="polite">
+              <span class="recording-dot" aria-hidden="true"></span>
+              <span class="recording-label">Recording voice note</span>
+              <span id="recording-time" class="recording-time">0:00</span>
+              <button id="recording-cancel" class="btn btn-secondary btn-xs" type="button">Cancel</button>
+              <button id="recording-stop" class="btn btn-primary btn-xs" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+                <span>Stop &amp; attach</span>
+              </button>
+            </div>
+            <div id="file-preview" class="file-preview hidden"></div>
+            <div id="emoji-panel" class="emoji-panel hidden" role="menu" aria-label="Emoji picker"></div>
+            <form id="compose-form" class="compose" novalidate>
+              <button class="icon-btn compose-icon" id="emoji-btn" type="button" aria-label="Add emoji" title="Emoji">
+                <svg class="icon" aria-hidden="true"><use href="#i-smile"></use></svg>
+              </button>
+              <button class="icon-btn compose-icon" id="attach-btn" type="button" aria-label="Attach a file" title="Attach photo, video, audio, or any file">
+                <svg class="icon" aria-hidden="true"><use href="#i-paperclip"></use></svg>
+              </button>
+              <button class="icon-btn compose-icon" id="voice-btn" type="button" aria-label="Record voice note" title="Record voice note">
+                <svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg>
+              </button>
+              <button class="icon-btn compose-icon" id="view-once-btn" type="button" aria-label="Send as view once" aria-pressed="false" title="Send a photo or voice note as view once">
+                <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+              </button>
+              <input type="file" id="file-input" class="visually-hidden" tabindex="-1" aria-hidden="true" />
+              <textarea id="message-input" class="message-input" rows="1" maxlength="8000" placeholder="Type a message" aria-label="Message"></textarea>
+              <button type="submit" class="send-btn" id="send-btn" type="button" aria-label="Send message" title="Send" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg>
+              </button>
+            </form>
+            <p class="compose-hint"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg> Encrypted on your device. Messages disappear 1 hour after they are sent.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="modal-root"></div>
+    <div id="call-root"></div>
+    <div id="lightbox-root"></div>
+    <audio id="remote-audio" autoplay></audio>
+
+    <script src="/pwa.js" defer></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

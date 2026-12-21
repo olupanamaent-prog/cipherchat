@@ -1,0 +1,85 @@
+{
+  "name": "cipher-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cipher private messenger for Windows, with a built-in local server.",
+  "author": "Cipher",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "44.3.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.cipherchat.desktop",
+    "productName": "Cipher",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "../dist/desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "setup.html",
+      "setup.css",
+      "setup.js",
+      "setup-preload.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "../server/index.js",
+        "to": "server/index.js"
+      },
+      {
+        "from": "../public",
+        "to": "public",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/ws",
+        "to": "node_modules/ws",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Cipher",
+      "artifactName": "Cipher-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Cipher-Portable-${version}.${ext}"
+    }
+  }
+}

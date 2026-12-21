@@ -1,0 +1,24 @@
+# Render Blueprint for Cipher.
+# Free web service + free Neon Postgres (DATABASE_URL). No paid disk is needed:
+# accounts, sessions, and waiting messages are stored in Postgres, so they
+# survive restarts and deploys.
+# Deploy: Render Dashboard -> + New -> Blueprint -> choose this repo -> enter
+# the Neon connection string for DATABASE_URL -> Apply.
+services:
+  - type: web
+    name: cipherchat
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_URL
+        sync: false

@@ -1,0 +1,9 @@
+node_modules/
+data/
+.env
+test-results/
+*.log
+dist/
+desktop/node_modules/
+mobile/android/build/
+mobile/android/cipher-debug.keystore
