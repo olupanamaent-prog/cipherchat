@@ -54,9 +54,12 @@ const MAX_LOCAL_MESSAGES = 1000;
 const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?)+$/i;
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const AVATAR_DATA_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-const MAX_GROUP_PEOPLE = 6;
+const MAX_GROUP_PEOPLE = 32;
 const MAX_VOICE_SECONDS = 300;
 const VIEW_ONCE_SECONDS = 10;
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+const DELETE_WINDOW_MS = 60 * 60 * 1000;
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 const state = {
   screen: 'auth',
@@ -73,6 +76,9 @@ const state = {
   online: new Set(),
   activeChatId: null,
   searchQuery: '',
+  searchFilter: 'all',
+  replyDraft: null,
+  editing: null,
   composerFile: null,
   filePreviewError: null,
   acceptAnyFiles: storageGet(ANY_FILES_KEY) === '1',
@@ -143,6 +149,13 @@ const dom = {
   addContactBtn: $('#add-contact-btn'),
   settingsBtn: $('#settings-btn'),
   chatSearch: $('#chat-search'),
+  chatFilters: $('#chat-filters'),
+  pinnedBar: $('#pinned-bar'),
+  replyBar: $('#reply-bar'),
+  replyBarTitle: $('#reply-bar-title'),
+  replyBarPreview: $('#reply-bar-preview'),
+  replyCancel: $('#reply-cancel'),
+  scanBtn: $('#scan-btn'),
   chatList: $('#chat-list'),
   lockCountdown: $('#lock-countdown'),
   lockNowBtn: $('#lock-now-btn'),
@@ -1263,6 +1276,7 @@ async function enterApp({ fresh = false } = {}) {
   state.idle.hiddenAt = null;
   state.idle.countdown = '';
   if (pruneMessages()) persistVault();
+  vaultSettings();
   if (!state.activeChatId || !getChatInfo(state.activeChatId)) state.activeChatId = chooseDefaultChat();
   if (state.activeChatId && !isSelfChat(state.activeChatId)) markChatRead(state.activeChatId);
   resetComposer();
@@ -1559,7 +1573,7 @@ function chatItemEl(chat) {
     const tick = tickElement(chat.last);
     if (tick) preview.append(tick);
     if (chat.last.kind === 'blocked') preview.append(icon('alert'));
-    preview.append(el('span', { text: previewText(chat.last) }));
+    preview.append(el('span', { text: chat.matchPreview || previewText(chat.last) }));
   } else {
     preview.append(el('span', { text: chat.self ? 'Notes to yourself — only on this device' : 'Tap to start an encrypted chat' }));
   }
@@ -1579,17 +1593,33 @@ function renderChatList() {
     { id: profile.id, self: true, name: 'Saved messages', email: profile.email, username: profile.username, blocked: false, request: false, verified: true },
     ...state.vault.contacts.map((contact) => ({ ...contact, self: false })),
   ];
+  const handle = `@${(profile.username || '').toLowerCase()}`;
   for (const chat of chats) {
     const messages = getMessages(chat.id);
+    chat.messages = messages;
     chat.last = messages.length ? messages[messages.length - 1] : null;
     chat.lastTs = chat.last ? chat.last.sentAt : 0;
     chat.unread = messages.filter((message) => message.from !== profile.id && !message.read).length;
+    chat.hasStarred = messages.some((message) => message.starred);
+    chat.mentionsMe =
+      Boolean(profile.username) &&
+      messages.some((message) => message.from !== profile.id && typeof message.text === 'string' && message.text.toLowerCase().includes(handle));
+    chat.matchPreview = '';
   }
   const query = state.searchQuery.trim().toLowerCase();
   const filtered = chats.filter((chat) => {
+    if (state.searchFilter === 'unread' && !(chat.unread > 0)) return false;
+    if (state.searchFilter === 'starred' && !chat.hasStarred) return false;
+    if (state.searchFilter === 'mentions' && !chat.mentionsMe) return false;
     if (!query) return true;
-    const haystack = `${chat.name || ''} ${chat.username || ''} ${chat.email || ''} ${chat.last ? previewText(chat.last) : ''}`.toLowerCase();
-    return haystack.includes(query);
+    const haystack = `${chat.name || ''} ${chat.username || ''} ${chat.email || ''}`.toLowerCase();
+    if (haystack.includes(query)) return true;
+    const matched = chat.messages.find((message) => messageMatchesQuery(message, query));
+    if (matched) {
+      chat.matchPreview = `${matched.from === profile.id ? 'You' : chat.name || 'Contact'}: ${previewText(matched)}`;
+      return true;
+    }
+    return false;
   });
   filtered.sort((a, b) => {
     if (a.self) return -1;
@@ -1598,7 +1628,7 @@ function renderChatList() {
     return (a.name || '').localeCompare(b.name || '');
   });
   if (!filtered.length) {
-    dom.chatList.append(el('p', { class: 'chat-list-empty', text: 'No chats match your search.' }));
+    dom.chatList.append(el('p', { class: 'chat-list-empty', text: 'No chats match your search or filter.' }));
     return;
   }
   for (const chat of filtered) dom.chatList.append(chatItemEl(chat));
@@ -1618,6 +1648,7 @@ function renderChatView(forceScroll = false) {
     dom.chatView.classList.add('hidden');
     dom.chatEmpty.classList.remove('hidden');
     clearNode(dom.messages);
+    if (dom.pinnedBar) dom.pinnedBar.classList.add('hidden');
     return;
   }
   dom.chatEmpty.classList.add('hidden');
@@ -1668,6 +1699,7 @@ function renderChatView(forceScroll = false) {
   dom.messageInput.placeholder = info.self ? 'Message yourself' : 'Type a message';
 
   renderMessages(forceScroll);
+  updatePinnedBar();
   updateSendButton();
 }
 
@@ -1896,6 +1928,21 @@ function openViewOnceMessage(message) {
   else if (message.file?.kind === 'audio') openViewOnceVoice(message);
 }
 
+function appendFormattedText(parent, text) {
+  const pattern = /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_)/g;
+  let last = 0;
+  let match;
+  while ((match = pattern.exec(text))) {
+    if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+    const token = match[0];
+    if (token.startsWith('**')) parent.append(el('strong', { text: token.slice(2, -2) }));
+    else if (token.startsWith('~~')) parent.append(el('del', { text: token.slice(2, -2) }));
+    else parent.append(el('em', { text: token.slice(1, -1) }));
+    last = match.index + token.length;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
 function fillTextWithLinks(container, text) {
   const source = text || '';
   const scan = scanText(source);
@@ -1903,7 +1950,7 @@ function fillTextWithLinks(container, text) {
   let cursor = 0;
   for (const link of scan.links) {
     if (link.start < cursor || link.start >= source.length) continue;
-    if (link.start > cursor) fragment.append(document.createTextNode(source.slice(cursor, link.start)));
+    if (link.start > cursor) appendFormattedText(fragment, source.slice(cursor, link.start));
     if (link.ok) {
       fragment.append(
         el('a', {
@@ -1925,7 +1972,7 @@ function fillTextWithLinks(container, text) {
     }
     cursor = link.end;
   }
-  if (cursor < source.length) fragment.append(document.createTextNode(source.slice(cursor)));
+  if (cursor < source.length) appendFormattedText(fragment, source.slice(cursor));
   container.append(fragment);
   return scan;
 }
@@ -1995,7 +2042,7 @@ function renderMessage(message, first, outgoing) {
       });
       bubble.append(image);
     } else {
-      bubble.append(el('div', { class: 'bubble-text', text: 'Image could not be displayed.' }));
+      bubble.append(el('div', { class: 'bubble-text', text: message.mediaCleared ? 'Photo removed to save space.' : 'Image could not be displayed.' }));
     }
     if (message.caption) bubble.append(el('div', { class: 'bubble-caption', text: message.caption }));
   } else if (message.kind === 'file' && message.file?.kind === 'audio') {
@@ -2022,9 +2069,30 @@ function renderMessage(message, first, outgoing) {
       ),
     );
     if (url) {
-      bubble.append(el('audio', { class: 'voice-player', src: url, controls: true, preload: 'metadata' }));
+      const audio = el('audio', { class: 'voice-player', src: url, controls: true, preload: 'metadata' });
+      const speeds = [1, 1.5, 2];
+      let speedIndex = 0;
+      const speedBtn = el('button', {
+        class: 'speed-btn',
+        type: 'button',
+        text: '1x',
+        attrs: { 'aria-label': 'Change playback speed', title: 'Playback speed' },
+      });
+      speedBtn.addEventListener('click', () => {
+        speedIndex = (speedIndex + 1) % speeds.length;
+        audio.playbackRate = speeds[speedIndex];
+        speedBtn.textContent = `${speeds[speedIndex]}x`;
+      });
+      audio.addEventListener('ratechange', () => {
+        const index = speeds.indexOf(audio.playbackRate);
+        if (index >= 0) {
+          speedIndex = index;
+          speedBtn.textContent = `${speeds[index]}x`;
+        }
+      });
+      bubble.append(el('div', { class: 'voice-controls' }, audio, speedBtn));
     } else {
-      bubble.append(el('div', { class: 'bubble-text', text: 'Audio could not be played.' }));
+      bubble.append(el('div', { class: 'bubble-text', text: message.mediaCleared ? 'Audio removed to save space.' : 'Audio could not be played.' }));
     }
     if (message.caption) bubble.append(el('div', { class: 'bubble-caption', text: message.caption }));
   } else if (message.kind === 'file' && message.file?.kind === 'video') {
@@ -2041,7 +2109,7 @@ function renderMessage(message, first, outgoing) {
         }),
       );
     } else {
-      bubble.append(el('div', { class: 'bubble-text', text: 'Video could not be displayed.' }));
+      bubble.append(el('div', { class: 'bubble-text', text: message.mediaCleared ? 'Video removed to save space.' : 'Video could not be displayed.' }));
     }
     bubble.append(
       el('div', { class: 'media-meta', text: `${formatBytes(message.file.size || 0)} · ${message.file.unchecked ? 'Not checked' : 'Checked'}` }),
@@ -2094,13 +2162,48 @@ function renderMessage(message, first, outgoing) {
     }
   }
 
+  if (message.replyTo) {
+    bubble.prepend(
+      el(
+        'div',
+        { class: 'bubble-quote' },
+        el('strong', { text: message.replyTo.fromName || 'Reply' }),
+        el('span', { text: message.replyTo.text || '' }),
+      ),
+    );
+  }
+
   const meta = el('div', { class: 'bubble-meta' });
   meta.append(el('span', { text: formatTime(message.sentAt) }));
+  if (message.editedAt) {
+    meta.append(el('span', { class: 'edited-tag', text: 'edited', attrs: { title: `Edited at ${formatTime(message.editedAt)}` } }));
+  }
+  if (message.starred) {
+    meta.append(el('span', { class: 'star-mark', attrs: { title: 'Starred' } }, icon('star')));
+  }
   if (outgoing) {
     const tick = tickElement(message);
     if (tick) meta.append(tick);
   }
+  meta.append(
+    el(
+      'button',
+      {
+        class: 'msg-more',
+        type: 'button',
+        attrs: { 'aria-label': 'Message actions', title: 'Message actions' },
+        on: {
+          click: (event) => {
+            event.stopPropagation();
+            openMessageActions(message);
+          },
+        },
+      },
+      icon('more'),
+    ),
+  );
   bubble.append(meta);
+  if (Array.isArray(message.reactions) && message.reactions.length) bubble.append(renderReactions(message));
   row.append(bubble);
   return row;
 }
@@ -2468,6 +2571,9 @@ function resetComposer() {
   dom.emojiBtn.setAttribute('aria-expanded', 'false');
   state.emojiOpen = false;
   state.viewOnce = false;
+  state.replyDraft = null;
+  state.editing = null;
+  updateReplyBar();
   clearComposerFile();
   updateViewOnceUI();
   updateSendButton();
@@ -2531,6 +2637,14 @@ async function sendEnvelopeForMessage(message, contactArg = null) {
     payload.text = message.text;
   }
 
+  if (message.replyTo) {
+    payload.replyTo = {
+      id: String(message.replyTo.id || '').slice(0, 64),
+      fromName: String(message.replyTo.fromName || 'Contact').slice(0, 60),
+      text: String(message.replyTo.text || '').slice(0, 160),
+    };
+  }
+
   let envelope;
   try {
     envelope = await encryptMessage({
@@ -2579,8 +2693,13 @@ function submitComposer() {
   if (!state.vault || state.screen !== 'app') return;
   const info = getChatInfo(state.activeChatId);
   if (!info || info.blocked || info.request) return;
+  if (state.editing) {
+    submitEdit();
+    return;
+  }
   const text = dom.messageInput.value.replace(/\r\n/g, '\n').trim();
   const file = state.composerFile;
+  const replyDraft = state.replyDraft;
   if (!text && !file) return;
   if (text.length > MAX_TEXT_LENGTH) {
     toast(`Messages are limited to ${MAX_TEXT_LENGTH} characters.`, 'warn');
@@ -2625,6 +2744,9 @@ function submitComposer() {
     message.text = text;
   }
 
+  if (replyDraft) {
+    message.replyTo = { id: replyDraft.id, fromName: replyDraft.fromName, text: replyDraft.text };
+  }
   resetComposer();
   state.vault.messages.push(message);
   if (info.self) {
@@ -2641,6 +2763,481 @@ function submitComposer() {
   renderChatView(true);
   if (!info.self) void sendEnvelopeForMessage(message, info);
   resetIdle();
+}
+
+// ---------- Message actions, replies, edits, reactions, stars, pins ----------
+
+function vaultSettings() {
+  if (!state.vault) return { allowExports: true };
+  if (!state.vault.settings || typeof state.vault.settings !== 'object') state.vault.settings = {};
+  if (typeof state.vault.settings.allowExports !== 'boolean') state.vault.settings.allowExports = true;
+  return state.vault.settings;
+}
+
+function findMessage(chatId, id) {
+  if (!state.vault) return null;
+  return state.vault.messages.find((message) => message.id === id && message.chatId === chatId) || null;
+}
+
+function messageMatchesQuery(message, query) {
+  const text = `${message.text || ''} ${message.caption || ''} ${previewText(message)}`.toLowerCase();
+  if (text.includes(query)) return true;
+  const date = new Date(message.sentAt);
+  const keys = [
+    Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10),
+    Number.isNaN(date.getTime())
+      ? ''
+      : `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`,
+    dayLabel(message.sentAt).toLowerCase(),
+  ];
+  return keys.some((key) => key && key.includes(query));
+}
+
+function updateReplyBar() {
+  if (!dom.replyBar) return;
+  const editing = state.editing;
+  const reply = state.replyDraft;
+  if (!editing && !reply) {
+    dom.replyBar.classList.add('hidden');
+    return;
+  }
+  dom.replyBar.classList.remove('hidden');
+  dom.replyBarTitle.textContent = editing ? 'Editing message' : `Replying to ${reply.fromName}`;
+  dom.replyBarPreview.textContent = editing ? 'You can edit a message for 15 minutes after you send it.' : reply.text || '';
+}
+
+function updatePinnedBar() {
+  if (!dom.pinnedBar) return;
+  const info = getChatInfo(state.activeChatId);
+  const pinned = info ? getMessages(state.activeChatId).filter((message) => message.pinned) : [];
+  clearNode(dom.pinnedBar);
+  dom.pinnedBar.classList.toggle('hidden', pinned.length === 0 || !info);
+  if (!pinned.length || !info) return;
+  const latest = pinned[pinned.length - 1];
+  dom.pinnedBar.append(
+    icon('pin'),
+    el(
+      'div',
+      { class: 'pinned-bar-text' },
+      el('strong', { text: pinned.length > 1 ? `${pinned.length} pinned messages` : 'Pinned message' }),
+      el('span', { text: `${latest.from === state.vault.profile.id ? 'You' : info.name}: ${previewText(latest).slice(0, 140)}` }),
+    ),
+    el('button', {
+      class: 'btn btn-secondary btn-xs',
+      type: 'button',
+      text: 'Unpin all',
+      on: {
+        click: () => {
+          for (const message of pinned) message.pinned = false;
+          persistVault();
+          updatePinnedBar();
+          toast('Pins removed.', 'info');
+        },
+      },
+    }),
+  );
+}
+
+function beginReply(message) {
+  if (!state.vault) return;
+  state.editing = null;
+  state.replyDraft = {
+    id: message.id,
+    fromName: message.from === state.vault.profile.id ? 'You' : getChatInfo(message.chatId)?.name || 'Contact',
+    text: previewText(message).slice(0, 120),
+  };
+  closeModal();
+  updateReplyBar();
+  dom.messageInput.focus();
+}
+
+function beginEditMessage(message) {
+  if (!message || message.kind !== 'text') return;
+  if (Date.now() - message.sentAt > EDIT_WINDOW_MS) {
+    toast('Messages can only be edited within 15 minutes of sending.', 'warn');
+    closeModal();
+    return;
+  }
+  state.replyDraft = null;
+  state.editing = { id: message.id, chatId: message.chatId };
+  closeModal();
+  dom.messageInput.value = message.text || '';
+  autoGrowInput();
+  updateReplyBar();
+  updateSendButton();
+  dom.messageInput.focus();
+}
+
+function cancelEdit() {
+  state.editing = null;
+  dom.messageInput.value = '';
+  autoGrowInput();
+  updateReplyBar();
+  updateSendButton();
+}
+
+function submitEdit() {
+  if (!state.vault || !state.editing) return;
+  const message = findMessage(state.activeChatId, state.editing.id);
+  if (!message || message.kind !== 'text') {
+    cancelEdit();
+    return;
+  }
+  const text = dom.messageInput.value.replace(/\r\n/g, '\n').trim();
+  if (!text) {
+    toast('A message cannot be empty.', 'warn');
+    return;
+  }
+  if (text.length > MAX_TEXT_LENGTH) {
+    toast(`Messages are limited to ${MAX_TEXT_LENGTH} characters.`, 'warn');
+    return;
+  }
+  if (Date.now() - message.sentAt > EDIT_WINDOW_MS) {
+    toast('Messages can only be edited within 15 minutes of sending.', 'warn');
+    cancelEdit();
+    return;
+  }
+  const previous = message.text;
+  message.text = text;
+  message.editedAt = Date.now();
+  cancelEdit();
+  persistVault();
+  renderChatList();
+  renderChatView(false);
+  if (!isSelfChat(message.chatId)) {
+    void sendControl(message.chatId, { kind: 'edit', targetId: message.id, text, previous });
+  }
+  resetIdle();
+}
+
+async function sendControl(chatId, payload) {
+  if (!state.vault || state.screen !== 'app' || !state.vaultKey) return false;
+  const contact = getContact(chatId);
+  if (!contact || contact.blocked || !contact.publicBundle) return false;
+  if (!state.wsReady) {
+    toast('Not connected. This change applies on this device only.', 'warn');
+    return false;
+  }
+  const profile = state.vault.profile;
+  const fullPayload = { ...payload, senderName: profile.username || profile.name || nameFromEmail(profile.email) };
+  try {
+    const envelope = await encryptMessage({
+      identityPrivateKeys: state.vault.identity.privateKeys,
+      recipientBundle: contact.publicBundle,
+      senderId: profile.id,
+      recipientId: contact.id,
+      id: randomId(),
+      sentAt: Date.now(),
+      payload: fullPayload,
+    });
+    if (!state.vault || state.screen !== 'app' || !state.wsReady) return false;
+    const current = getContact(chatId);
+    if (!current || current.blocked) return false;
+    sendWs({ type: 'message', envelope });
+    return true;
+  } catch {
+    toast('The change could not be sent.', 'error');
+    return false;
+  }
+}
+
+function applyReactionTo(message, fromId, emoji) {
+  const list = Array.isArray(message.reactions) ? message.reactions : [];
+  const others = list.filter((reaction) => reaction && reaction.from !== fromId);
+  if (emoji) others.push({ from: fromId, emoji });
+  if (others.length) message.reactions = others;
+  else delete message.reactions;
+}
+
+function toggleReaction(chatId, messageId, emoji) {
+  if (!state.vault) return;
+  const message = findMessage(chatId, messageId);
+  closeModal();
+  if (!message) return;
+  const me = state.vault.profile.id;
+  const list = Array.isArray(message.reactions) ? message.reactions : [];
+  const mine = list.find((reaction) => reaction.from === me);
+  const remove = Boolean(mine && mine.emoji === emoji);
+  applyReactionTo(message, me, remove ? '' : emoji);
+  persistVault();
+  if (!isSelfChat(chatId)) void sendControl(chatId, { kind: 'reaction', targetId: message.id, emoji: remove ? '' : emoji });
+  renderChatList();
+  renderChatView(false);
+}
+
+function renderReactions(message) {
+  const box = el('div', { class: 'bubble-reactions' });
+  const counts = new Map();
+  for (const reaction of message.reactions) counts.set(reaction.emoji, (counts.get(reaction.emoji) || 0) + 1);
+  const me = state.vault?.profile.id;
+  for (const [emoji, count] of counts) {
+    const mine = message.reactions.some((reaction) => reaction.from === me && reaction.emoji === emoji);
+    box.append(
+      el('button', {
+        class: `reaction-chip${mine ? ' mine' : ''}`,
+        type: 'button',
+        text: count > 1 ? `${emoji} ${count}` : emoji,
+        attrs: { 'aria-label': `React with ${emoji}`, title: emoji },
+        on: {
+          click: (event) => {
+            event.stopPropagation();
+            toggleReaction(message.chatId, message.id, emoji);
+          },
+        },
+      }),
+    );
+  }
+  return box;
+}
+
+function removeMessageLocally(id) {
+  if (!state.vault) return false;
+  const index = state.vault.messages.findIndex((message) => message.id === id);
+  if (index < 0) return false;
+  revokeBlobFor(id);
+  state.vault.messages.splice(index, 1);
+  persistVault();
+  return true;
+}
+
+function deleteMessage(message, forEveryone) {
+  if (!state.vault || !message) return;
+  const mine = message.from === state.vault.profile.id;
+  const chatId = message.chatId;
+  const id = message.id;
+  closeModal();
+  removeMessageLocally(id);
+  renderChatList();
+  renderChatView(false);
+  if (forEveryone && mine && !isSelfChat(chatId)) void sendControl(chatId, { kind: 'delete', targetId: id });
+  toast(forEveryone ? 'Message deleted for everyone.' : 'Message deleted on this device.', 'success');
+}
+
+function applyControl(envelope, contact, payload) {
+  if (!state.vault || !payload) return;
+  const targetId = typeof payload.targetId === 'string' ? payload.targetId : '';
+  const message = targetId ? state.vault.messages.find((item) => item.id === targetId && item.chatId === envelope.from) : null;
+  if (!targetId) return;
+  const repaint = () => {
+    renderChatList();
+    if (state.activeChatId === envelope.from) renderChatView(false);
+  };
+  if (payload.kind === 'edit') {
+    if (!message || message.from !== envelope.from || message.kind !== 'text') return;
+    if (Date.now() - message.sentAt > EDIT_WINDOW_MS + 60_000) return;
+    if (typeof payload.text !== 'string' || !payload.text.trim()) return;
+    message.text = payload.text.slice(0, MAX_TEXT_LENGTH);
+    message.editedAt = Date.now();
+    persistVault();
+    repaint();
+    return;
+  }
+  if (payload.kind === 'delete') {
+    if (!message || message.from !== envelope.from) return;
+    if (Date.now() - message.sentAt > DELETE_WINDOW_MS + 60_000) return;
+    removeMessageLocally(targetId);
+    repaint();
+    return;
+  }
+  if (payload.kind === 'reaction') {
+    if (!message) return;
+    const emoji = typeof payload.emoji === 'string' ? payload.emoji.slice(0, 8) : '';
+    const allowed = emoji === '' || REACTION_EMOJIS.includes(emoji);
+    if (!allowed) return;
+    applyReactionTo(message, envelope.from, emoji);
+    persistVault();
+    repaint();
+  }
+}
+
+function openMessageActions(message) {
+  if (!state.vault) return;
+  const fresh = findMessage(message.chatId, message.id);
+  if (!fresh) return;
+  const mine = fresh.from === state.vault.profile.id;
+  const age = Date.now() - fresh.sentAt;
+  const selfChat = isSelfChat(fresh.chatId);
+  const content = [modalHeader('Message actions')];
+  const picker = el('div', { class: 'reaction-picker' });
+  for (const emoji of REACTION_EMOJIS) {
+    picker.append(
+      el('button', {
+        class: 'reaction-option',
+        type: 'button',
+        text: emoji,
+        attrs: { 'aria-label': `React with ${emoji}` },
+        on: { click: () => toggleReaction(fresh.chatId, fresh.id, emoji) },
+      }),
+    );
+  }
+  content.push(el('p', { class: 'field-hint', text: 'React with an emoji' }), picker);
+  const list = el('div', { class: 'action-list' });
+  const addAction = (iconName, label, handler, options = {}) => {
+    const button = el(
+      'button',
+      { class: `btn ${options.danger ? 'btn-danger' : 'btn-secondary'} action-btn`, type: 'button' },
+      icon(iconName),
+      el('span', { text: label }),
+    );
+    button.addEventListener('click', handler);
+    list.append(button);
+  };
+  addAction('reply', 'Reply', () => beginReply(fresh));
+  addAction('star', fresh.starred ? 'Remove star' : 'Star message', () => {
+    fresh.starred = !fresh.starred;
+    persistVault();
+    closeModal();
+    renderChatList();
+    renderChatView(false);
+    toast(fresh.starred ? 'Message starred.' : 'Star removed.', 'info');
+  });
+  addAction('pin', fresh.pinned ? 'Unpin message' : 'Pin in this chat', () => {
+    fresh.pinned = !fresh.pinned;
+    persistVault();
+    closeModal();
+    renderChatView(false);
+    toast(fresh.pinned ? 'Message pinned.' : 'Message unpinned.', 'info');
+  });
+  if (fresh.kind === 'text' && typeof fresh.text === 'string') {
+    addAction('copy', 'Copy text', async () => {
+      try {
+        await navigator.clipboard.writeText(fresh.text);
+        toast('Text copied.', 'success');
+      } catch {
+        toast('Could not copy the text.', 'warn');
+      }
+      closeModal();
+    });
+  }
+  if (mine && fresh.kind === 'text' && age <= EDIT_WINDOW_MS) addAction('edit', 'Edit message', () => beginEditMessage(fresh));
+  if (mine && !selfChat && age <= DELETE_WINDOW_MS) {
+    addAction('trash', 'Delete for everyone', () => deleteMessage(fresh, true), { danger: true });
+  } else {
+    addAction('trash', 'Delete from this device', () => deleteMessage(fresh, false), { danger: true });
+  }
+  content.push(
+    list,
+    el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Cancel', on: { click: closeModal } })),
+  );
+  openModal(content, 'actions');
+}
+
+function exportChatText(chatId) {
+  const info = getChatInfo(chatId);
+  if (!info || !state.vault) return;
+  if (!vaultSettings().allowExports) {
+    toast('Chat exports are off. Turn them on in Settings, under Advanced chat privacy.', 'warn');
+    return;
+  }
+  const messages = getMessages(chatId);
+  const lines = [
+    'Cipher chat export',
+    `Chat: ${info.name}`,
+    `Exported: ${new Date().toLocaleString()}`,
+    'Messages are shown in plain text. Keep this file safe.',
+    '',
+  ];
+  for (const message of messages) {
+    const who = message.from === state.vault.profile.id ? 'You' : info.name || 'Contact';
+    const when = new Date(message.sentAt).toLocaleString();
+    let body;
+    if (message.kind === 'file') {
+      const kindLabel = message.file?.kind === 'image' ? 'Photo' : message.file?.voice ? 'Voice note' : message.file?.kind || 'File';
+      const caption = message.caption ? ` — ${message.caption}` : '';
+      body = message.mediaCleared
+        ? `[${kindLabel}: ${message.file?.name || 'file'} — media removed]`
+        : `[${kindLabel}: ${message.file?.name || 'file'}${caption}]`;
+    } else if (message.kind === 'blocked') {
+      body = `[Blocked file: ${message.fileName || 'File'}]`;
+    } else {
+      body = `${message.text || ''}${message.editedAt ? ' (edited)' : ''}`;
+    }
+    if (message.replyTo) lines.push(`  > Replying to ${message.replyTo.fromName}: ${message.replyTo.text}`);
+    lines.push(`[${when}] ${who}: ${body}`);
+    if (Array.isArray(message.reactions) && message.reactions.length) {
+      const counts = new Map();
+      for (const reaction of message.reactions) counts.set(reaction.emoji, (counts.get(reaction.emoji) || 0) + 1);
+      lines.push(`  Reactions: ${[...counts].map(([emoji, count]) => (count > 1 ? `${emoji} ${count}` : emoji)).join(' ')}`);
+    }
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = el('a', {
+    href: url,
+    download: `cipher-chat-${sanitizeFilename(info.name || 'chat')}-${new Date().toISOString().slice(0, 10)}.txt`,
+  });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  closeModal();
+  toast('Chat exported as a plain-text file. Keep it safe.', 'success', 4200);
+}
+
+function openChatStorageModal(chatId) {
+  const info = getChatInfo(chatId);
+  if (!info) return;
+  const files = getMessages(chatId).filter((message) => message.kind === 'file' && message.file && message.file.data);
+  const total = files.reduce((sum, message) => sum + (message.file.size || 0), 0);
+  const content = [
+    modalHeader('Chat storage', `${info.name} · ${files.length} file${files.length === 1 ? '' : 's'} · ${formatBytes(total)}`),
+  ];
+  if (!files.length) {
+    content.push(el('p', { class: 'confirm-copy', text: 'No photos, videos, voice notes, or files are stored in this chat.' }));
+  } else {
+    const list = el('div', { class: 'storage-list' });
+    for (const message of files) {
+      const remove = el('button', {
+        class: 'btn btn-secondary btn-xs',
+        type: 'button',
+        text: 'Remove',
+        on: {
+          click: () => {
+            delete message.file.data;
+            message.mediaCleared = true;
+            revokeBlobFor(message.id);
+            persistVault();
+            renderChatView(false);
+            openChatStorageModal(chatId);
+          },
+        },
+      });
+      const kindIcon = message.file.kind === 'image' || message.file.kind === 'video' ? 'image' : message.file.kind === 'audio' ? 'mic' : 'file';
+      list.append(
+        el(
+          'div',
+          { class: 'storage-row' },
+          icon(kindIcon),
+          el(
+            'div',
+            { class: 'storage-meta' },
+            el('strong', { text: message.file.name || 'File' }),
+            el('span', { text: `${formatBytes(message.file.size || 0)} · ${dayLabel(message.sentAt)}` }),
+          ),
+          remove,
+        ),
+      );
+    }
+    const clearAll = el('button', { class: 'btn btn-danger', type: 'button' }, icon('trash'), el('span', { text: 'Clear all media in this chat' }));
+    clearAll.addEventListener('click', () => {
+      for (const message of files) {
+        delete message.file.data;
+        message.mediaCleared = true;
+        revokeBlobFor(message.id);
+      }
+      persistVault();
+      renderChatView(false);
+      openChatStorageModal(chatId);
+      toast('Media removed from this chat on this device.', 'success');
+    });
+    content.push(
+      list,
+      el('p', { class: 'field-hint', text: 'Removing media deletes the file data on this device only. Text messages stay, and the other person is not affected.' }),
+      el('div', { class: 'modal-actions' }, clearAll),
+    );
+  }
+  content.push(el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } })));
+  openModal(content, 'storage');
 }
 
 // ---------- Modals, contacts, settings ----------
@@ -3165,6 +3762,15 @@ function openContactModal() {
     });
     actions.append(verifyBtn, blockBtn);
   }
+  const storageBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('file'), el('span', { text: 'Chat storage' }));
+  storageBtn.addEventListener('click', () => openChatStorageModal(chat.id));
+  const exportBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('download'), el('span', { text: 'Export chat' }));
+  exportBtn.disabled = !vaultSettings().allowExports;
+  exportBtn.title = exportBtn.disabled
+    ? 'Exports are off. Turn them on in Settings, under Advanced chat privacy.'
+    : 'Export this chat as a plain-text file';
+  exportBtn.addEventListener('click', () => exportChatText(chat.id));
+  actions.append(storageBtn, exportBtn);
   actions.append(el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } }));
   content.push(actions);
 
@@ -3840,6 +4446,30 @@ function openSettingsModal() {
     infoRow('eye', 'View once', 'Turn on View once before you send a photo or voice note. The other person can open it one time. Then it is removed from their copy.'),
   );
 
+  const exportInput = el('input', { id: 'settings-allow-exports', type: 'checkbox' });
+  exportInput.checked = vaultSettings().allowExports;
+  exportInput.addEventListener('change', () => {
+    vaultSettings().allowExports = exportInput.checked;
+    persistVault();
+    toast(
+      exportInput.checked ? 'Chat exports are on.' : 'Chat exports are off. Export buttons are disabled.',
+      'info',
+      3600,
+    );
+  });
+  const privacySection = el(
+    'div',
+    { class: 'settings-section' },
+    el('div', { class: 'settings-title' }, icon('lock'), el('span', { text: 'Advanced chat privacy' })),
+    el('label', { class: 'check-row', htmlFor: 'settings-allow-exports' }, exportInput, el('span', { text: 'Allow chat exports' })),
+    el('p', {
+      class: 'field-hint',
+      text: 'When off, Cipher does not let you export chats as files on this device. Auto-downloads are always off, and Cipher never sends chats to AI services.',
+    }),
+    infoRow('edit', 'Formatting', 'In messages, **text** makes bold, *text* makes italics, and ~~text~~ makes strikethrough.'),
+    infoRow('clock', 'Edit and delete limits', 'You can edit a text message for 15 minutes after you send it. You can delete it for everyone for 1 hour after you send it.'),
+  );
+
   const securityRows = el(
     'div',
     { class: 'info-rows' },
@@ -3878,7 +4508,7 @@ function openSettingsModal() {
   );
 
   openModal(
-    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, networkSection, guideSection, security, danger],
+    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, privacySection, networkSection, guideSection, security, danger],
     'settings',
   );
 }
@@ -4167,6 +4797,12 @@ async function processIncomingEnvelope(envelope) {
     contact.username = sanitizeDisplayName(payload?.senderName) || '';
   }
 
+  if (payload && (payload.kind === 'edit' || payload.kind === 'delete' || payload.kind === 'reaction')) {
+    applyControl(envelope, contact, payload);
+    if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
+    return;
+  }
+
   const sentAt = Number.isFinite(envelope.sentAt) ? envelope.sentAt : Date.now();
   let message;
   if (payload?.kind === 'text' && typeof payload.text === 'string' && payload.text.length > 0) {
@@ -4240,6 +4876,20 @@ async function processIncomingEnvelope(envelope) {
     if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
     toast('An unsupported message was ignored.', 'warn');
     return;
+  }
+
+  if (
+    message &&
+    payload?.replyTo &&
+    typeof payload.replyTo === 'object' &&
+    typeof payload.replyTo.id === 'string' &&
+    typeof payload.replyTo.text === 'string'
+  ) {
+    message.replyTo = {
+      id: payload.replyTo.id.slice(0, 64),
+      fromName: sanitizeDisplayName(payload.replyTo.fromName) || contact.name || 'Contact',
+      text: payload.replyTo.text.slice(0, 160),
+    };
   }
 
   state.vault.messages.push(message);
@@ -5564,6 +6214,17 @@ function bindEvents() {
     state.searchQuery = dom.chatSearch.value;
     renderChatList();
   });
+  if (dom.chatFilters) {
+    dom.chatFilters.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('[data-chat-filter]') : null;
+      if (!target) return;
+      state.searchFilter = target.dataset.chatFilter || 'all';
+      for (const chip of dom.chatFilters.querySelectorAll('[data-chat-filter]')) {
+        chip.classList.toggle('active', chip === target);
+      }
+      renderChatList();
+    });
+  }
 
   // Conversation
   dom.backBtn.addEventListener('click', closeChat);
@@ -5597,7 +6258,28 @@ function bindEvents() {
     if (!info || info.blocked || info.request) return;
     dom.fileInput.click();
   });
+  if (dom.scanBtn) {
+    dom.scanBtn.addEventListener('click', () => {
+      const info = getChatInfo(state.activeChatId);
+      if (!info || info.blocked || info.request) return;
+      dom.fileInput.setAttribute('capture', 'environment');
+      dom.fileInput.setAttribute('accept', 'image/*');
+      dom.fileInput.click();
+    });
+  }
+  if (dom.replyCancel) {
+    dom.replyCancel.addEventListener('click', () => {
+      if (state.editing) cancelEdit();
+      else {
+        state.replyDraft = null;
+        updateReplyBar();
+      }
+      dom.messageInput.focus();
+    });
+  }
   dom.fileInput.addEventListener('change', () => {
+    dom.fileInput.removeAttribute('capture');
+    dom.fileInput.removeAttribute('accept');
     const file = dom.fileInput.files?.[0];
     if (file) void handleFileSelection(file);
   });

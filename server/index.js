@@ -848,7 +848,7 @@ function relayCallSignal(ws, msg) {
     }
     if (!Array.isArray(msg.participants)) return;
     const invitees = [...new Set(msg.participants)];
-    if (invitees.length < 1 || invitees.length > 5) return;
+    if (invitees.length < 1 || invitees.length > 31) return;
     if (invitees.some((id) => typeof id !== 'string' || !UUID_RE.test(id) || id === ws.userId)) return;
     let reason = null;
     for (const id of invitees) {
@@ -1410,6 +1410,7 @@ const STATIC_FILES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/glass.css', ['glass.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/crypto.js', ['crypto.js', 'text/javascript; charset=utf-8']],
   ['/security.js', ['security.js', 'text/javascript; charset=utf-8']],

@@ -148,8 +148,9 @@ HTTPS and enter its URL in the app.
 3. Add a contact by email or by @username. Compare the 60-digit safety number
    in person, then mark the contact as verified.
 4. Send text, photos, short videos, voice notes, and checked files. Start an
-   audio call or a group audio call with up to 6 people. Turn on **View once**
-   before sending a photo or voice note to make it open one time.
+   audio call or a group audio call with up to 32 people. Turn on **View once**
+   before sending a photo or voice note to make it open one time. Use the menu
+   on any message to reply, react, edit, delete, star, or pin it.
 5. Add a profile picture and status text in **Settings → Profile**, and choose
    who can see your status. Open a contact and select **Check status** to see
    their online state and status text if they share it with you.
@@ -177,6 +178,43 @@ after 10 seconds. A view-once voice note plays once. After that, Cipher removes
 the local copy. The sender's copy also loses its data after delivery. View once
 is a browser control, not a guarantee: a receiver can still take a screenshot,
 photograph the screen, or record the audio with another device.
+
+### Message tools and search
+
+Select the three-dot button on any message to open **Message actions**:
+
+- **Reply** adds a quoted preview above your message. The quote is inside the
+  same end-to-end encrypted envelope.
+- **React** adds an emoji (👍 ❤️ 😂 😮 😢 🙏). Select the same reaction again to
+  remove it. Reactions travel as small encrypted control messages.
+- **Edit** changes a text message within 15 minutes of sending. The message is
+  marked "edited". The edit is sent as an encrypted control message.
+- **Delete for everyone** removes the message on both sides within 1 hour of
+  sending. After that, you can still delete it on this device. A receiver keeps
+  the message if it is older than 1 hour when the delete arrives.
+- **Star** and **Pin** are local markers on this device. Pinned messages show
+  in a bar at the top of the chat. Use the **Starred** filter to find chats with
+  starred messages.
+- **Copy text** copies a text message to the clipboard.
+
+Formatting: `**bold**`, `*italic*`, and `~~strikethrough~~` in text messages.
+
+Search: type in **Search chats** to match a contact, message text, caption, or
+file name. Dates work too, such as `2026-12-24`, `24/12/2026`, or `today`. The
+filter chips show **All**, **Unread**, **Starred**, and **Mentions** (chats with
+messages that contain `@your_username`).
+
+Audio and voice notes have a speed button that switches between 1x, 1.5x, and
+2x. The camera button opens the phone camera to scan a document as a photo.
+
+**Contact info → Chat storage** lists the files in that chat and lets you
+remove one file or all media on this device. Text messages stay. **Export chat**
+saves the chat as a plain-text file. Turn off **Settings → Advanced chat
+privacy → Allow chat exports** to disable exports. Cipher never sends chats to
+AI services and never auto-downloads media.
+
+The app uses a translucent glass style: frosted panels over a soft color mesh
+(`public/glass.css`).
 
 ### Profile, friends, and status
 
@@ -289,8 +327,10 @@ Proxy limits:
   after 60 minutes. The relay deletes queued messages and files on the same
   timer. Sender resends ciphertext if delivery is not acknowledged.
 - **Calls:** WebRTC audio, encrypted with DTLS-SRTP. One-to-one calls use one
-  connection. Group calls (up to 6 people) use an encrypted connection between
-  each pair of participants. The relay only passes setup signaling. In
+  connection. Group calls (up to 32 people) use an encrypted connection between
+  each pair of participants. Each screen should be limited to a few people at
+  a time on phones; a full 32-person mesh call needs strong devices and a fast
+  network, and can get slow or choppy. The relay only passes setup signaling. In
   **Settings → Network & privacy → Call relay (STUN / TURN)** you can add
   `stun:`, `stuns:`, `turn:` or `turns:` addresses and a TURN username and
   password. TURN forwards call audio when a direct connection is blocked. The
@@ -322,6 +362,15 @@ Proxy limits:
 
 Cipher is built with care, but no app is "100% secure" or "unhackable". These
 limits are real:
+
+- **Not included yet:** one-way channels, communities, broadcast lists, event
+  invites, admin-only groups, call links, screen sharing, adding people to a
+  live call, 24-hour photo or video status posts, live location sharing,
+  disappearing-message timers other than 1 hour, two-step verification,
+  passkeys, recovery email, multi-device linking, multiple accounts, phone
+  number change, AI tools, files over 4 MB, and voice transcription. Some of
+  these need a larger server or extra services. Cipher does not pretend to
+  have them.
 
 - **No email ownership check.** Any email format is accepted, including
   disposable addresses. Someone can register an address that is not theirs.

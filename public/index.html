@@ -15,6 +15,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="Cipher" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/glass.css" />
   </head>
   <body>
     <svg class="svg-sprite" aria-hidden="true" focusable="false">
@@ -57,6 +58,12 @@
       <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></symbol>
       <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
       <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="currentColor"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2H6z"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
+      <symbol id="i-reply" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
     </svg>
 
     <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
@@ -323,6 +330,13 @@
           </div>
         </div>
 
+        <div class="chat-filters" id="chat-filters" role="group" aria-label="Filter chats">
+          <button class="filter-chip active" type="button" data-chat-filter="all">All</button>
+          <button class="filter-chip" type="button" data-chat-filter="unread">Unread</button>
+          <button class="filter-chip" type="button" data-chat-filter="starred">Starred</button>
+          <button class="filter-chip" type="button" data-chat-filter="mentions">Mentions</button>
+        </div>
+
         <div class="security-strip">
           <span><svg class="icon" aria-hidden="true"><use href="#i-shield-check"></use></svg> End-to-end encrypted</span>
           <span class="strip-dot" aria-hidden="true"></span>
@@ -405,6 +419,8 @@
             <button class="btn btn-secondary btn-xs" id="unblock-btn" type="button">Unblock</button>
           </div>
 
+          <div id="pinned-bar" class="pinned-bar hidden"></div>
+
           <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Messages" tabindex="0"></div>
 
           <div id="compose-area" class="compose-area">
@@ -420,12 +436,25 @@
             </div>
             <div id="file-preview" class="file-preview hidden"></div>
             <div id="emoji-panel" class="emoji-panel hidden" role="menu" aria-label="Emoji picker"></div>
+            <div id="reply-bar" class="reply-bar hidden">
+              <svg class="icon" aria-hidden="true"><use href="#i-reply"></use></svg>
+              <div class="reply-bar-text">
+                <strong id="reply-bar-title">Replying</strong>
+                <span id="reply-bar-preview"></span>
+              </div>
+              <button id="reply-cancel" class="icon-btn" type="button" aria-label="Cancel reply or edit">
+                <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+              </button>
+            </div>
             <form id="compose-form" class="compose" novalidate>
               <button class="icon-btn compose-icon" id="emoji-btn" type="button" aria-label="Add emoji" title="Emoji">
                 <svg class="icon" aria-hidden="true"><use href="#i-smile"></use></svg>
               </button>
               <button class="icon-btn compose-icon" id="attach-btn" type="button" aria-label="Attach a file" title="Attach photo, video, audio, or any file">
                 <svg class="icon" aria-hidden="true"><use href="#i-paperclip"></use></svg>
+              </button>
+              <button class="icon-btn compose-icon" id="scan-btn" type="button" aria-label="Scan a document with the camera" title="Scan a document">
+                <svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>
               </button>
               <button class="icon-btn compose-icon" id="voice-btn" type="button" aria-label="Record voice note" title="Record voice note">
                 <svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg>
