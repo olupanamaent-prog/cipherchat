@@ -925,6 +925,60 @@ test('Cipher server security and relay behaviour', async (t) => {
     });
     assert.equal(evanProfile.status, 200);
 
+    // Discover only shows profiles where both people's "want to meet" choices fit.
+    const franIdentity = await generateIdentity();
+    const franReg = await api('/api/register', {
+      method: 'POST',
+      body: {
+        username: 'Fran_Dating',
+        email: 'fran@mailinator.com',
+        password: 'fran-long-passphrase-77!',
+        publicBundle: franIdentity.publicBundle,
+      },
+    });
+    assert.equal(franReg.status, 201);
+    const fran = { token: franReg.data.token, id: franReg.data.user.id };
+    const franProfile = await api('/api/dating/profile', {
+      method: 'POST',
+      token: fran.token,
+      body: { name: 'Fran', age: 30, gender: 'woman', lookingFor: 'women', bio: 'Likes art' },
+    });
+    assert.equal(franProfile.status, 200);
+    const danaNoFran = await api('/api/dating/candidates', { token: dana.token });
+    assert.equal(danaNoFran.data.profiles.some((person) => person.id === fran.id), false);
+    const franCandidates = await api('/api/dating/candidates', { token: fran.token });
+    assert.ok(!franCandidates.data.profiles.some((person) => person.id === dana.id));
+    assert.ok(!franCandidates.data.profiles.some((person) => person.id === evan.id));
+    const badSwipe = await api('/api/dating/swipe', {
+      method: 'POST',
+      token: dana.token,
+      body: { targetId: fran.id, liked: true },
+    });
+    assert.equal(badSwipe.status, 400);
+    const badRequest = await api('/api/dating/request', {
+      method: 'POST',
+      token: dana.token,
+      body: { targetId: fran.id },
+    });
+    assert.equal(badRequest.status, 400);
+    // A profile that wants everyone fits any gender.
+    const openProfile = await api('/api/dating/profile', {
+      method: 'POST',
+      token: fran.token,
+      body: { name: 'Fran', age: 30, gender: 'woman', lookingFor: 'everyone', bio: 'Likes art' },
+    });
+    assert.equal(openProfile.status, 200);
+    const franOpen = await api('/api/dating/candidates', { token: fran.token });
+    assert.ok(!franOpen.data.profiles.some((person) => person.id === dana.id));
+    const danaOpen = await api('/api/dating/candidates', { token: dana.token });
+    assert.equal(danaOpen.data.profiles.some((person) => person.id === fran.id), false);
+    const evanOpenLike = await api('/api/dating/swipe', {
+      method: 'POST',
+      token: evan.token,
+      body: { targetId: fran.id, liked: false },
+    });
+    assert.equal(evanOpenLike.status, 200);
+
     const danaCandidates = await api('/api/dating/candidates', { token: dana.token });
     assert.equal(danaCandidates.status, 200);
     const danaIds = danaCandidates.data.profiles.map((person) => person.id);
@@ -1042,7 +1096,7 @@ test('Cipher server security and relay behaviour', async (t) => {
     const benProfile = await api2('/api/dating/profile', {
       method: 'POST',
       token: ben.token,
-      body: { name: 'Ben', age: 30, gender: 'man', lookingFor: 'women', bio: 'Hello', location: 'Madrid, Spain' },
+      body: { name: 'Ben', age: 30, gender: 'man', lookingFor: 'everyone', bio: 'Hello', location: 'Madrid, Spain' },
     });
     assert.equal(benProfile.data.profile.status, 'pending');
 

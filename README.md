@@ -413,7 +413,8 @@ limits are real:
   can create a dating profile (name, age 18+, gender, who you want to meet, a
   short bio, an optional location such as a city or country, and an optional
   photo), see other dating profiles, select Like or Pass, or select **Send chat
-  request**. A chat request asks the other person to talk. They see it in their
+  request**. Discover shows only profiles where both people's "want to meet"
+  choices fit the other person's gender. "Everyone" fits any gender. A chat request asks the other person to talk. They see it in their
   Chat requests list and can Accept or Decline. Accept makes a match. When two
   people both select Like, they also match. A match gets a **Chat in Cipher**
   link. The link opens Cipher and prepares an add-contact request for that

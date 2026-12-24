@@ -1654,6 +1654,21 @@ function cleanDatingText(value, max) {
 
 const DATING_REVIEW_ENABLED = DATING_ADMIN_USERNAMES.size > 0;
 
+// "want to meet" uses plural words (women, men, everyone), while a profile
+// gender uses woman, man, nonbinary, or other.
+function datingLikesGender(lookingFor, gender) {
+  if (lookingFor === 'everyone') return true;
+  if (lookingFor === 'women') return gender === 'woman';
+  if (lookingFor === 'men') return gender === 'man';
+  return false;
+}
+
+// Both people must want to meet the other person's gender.
+function datingCompatible(a, b) {
+  if (!a || !b) return false;
+  return datingLikesGender(a.lookingFor, b.gender) && datingLikesGender(b.lookingFor, a.gender);
+}
+
 function isDatingAdmin(userId) {
   const account = stmts.byId.get(userId);
   return Boolean(account && DATING_ADMIN_USERNAMES.has(usernameFromRow(account).toLowerCase()));
@@ -1822,6 +1837,7 @@ async function handleDatingCandidates(req, res, auth) {
     if (profile.id === auth.userId) continue;
     if ((profile.status || 'approved') !== 'approved') continue;
     if (!stmts.byId.get(profile.id)) continue;
+    if (!datingCompatible(me, profile)) continue;
     if (datingSwipes.has(`${auth.userId}>${profile.id}`)) continue;
     if (datingRequests.has(`${profile.id}>${auth.userId}`)) continue;
     const payload = datingProfilePayload(profile);
@@ -1836,6 +1852,7 @@ async function handleDatingCandidates(req, res, auth) {
     if (request.to !== auth.userId) continue;
     const sender = datingProfiles.get(request.from);
     if (!sender || (sender.status || 'approved') !== 'approved') continue;
+    if (!datingCompatible(me, sender)) continue;
     const payload = datingProfilePayload(sender);
     if (payload) requests.push({ ...payload, requestedAt: request.createdAt });
   }
@@ -1861,6 +1878,9 @@ async function handleDatingSwipe(req, res, auth) {
   const target = datingProfiles.get(targetId);
   if (!target || !stmts.byId.get(targetId) || (target.status || 'approved') !== 'approved') {
     throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  }
+  if (!datingCompatible(me, target)) {
+    throw new HttpError(400, 'This profile does not match your preferences.', 'not_compatible');
   }
   const swipe = { from: auth.userId, to: targetId, liked, createdAt: Date.now() };
   await saveDatingSwipe(swipe);
@@ -1940,6 +1960,9 @@ async function handleDatingRequest(req, res, auth) {
   if (!target || !stmts.byId.get(targetId) || (target.status || 'approved') !== 'approved') {
     throw new HttpError(404, 'This profile is no longer available.', 'not_found');
   }
+  if (!datingCompatible(me, target)) {
+    throw new HttpError(400, 'This profile does not match your preferences.', 'not_compatible');
+  }
   if (datingSwipes.has(`${auth.userId}>${targetId}`)) {
     throw new HttpError(409, 'You already responded to this profile.', 'already_responded');
   }
@@ -1968,6 +1991,8 @@ async function handleDatingRequestRespond(req, res, auth) {
   if (!datingRequests.has(`${fromId}>${auth.userId}`)) throw new HttpError(404, 'This request is no longer there.', 'not_found');
   const sender = datingProfiles.get(fromId);
   if (!sender || (sender.status || 'approved') !== 'approved') throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  const me = datingProfiles.get(auth.userId);
+  if (!datingCompatible(me, sender)) throw new HttpError(404, 'This request is no longer there.', 'not_found');
   const now = Date.now();
   await removeDatingRequest(fromId, auth.userId);
   if (accept) {
