@@ -828,8 +828,8 @@ body {
 .auth-dating-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  margin-top: 8px;
   color: #ffb7d1;
   text-decoration: none;
 }
@@ -841,6 +841,55 @@ body {
 
 .auth-dating-link:hover {
   text-decoration: underline;
+}
+
+.auth-dating-top {
+  display: flex;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 183, 209, 0.4);
+  border-radius: 12px;
+  background: rgba(255, 120, 170, 0.13);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.auth-dating-top:hover {
+  background: rgba(255, 120, 170, 0.22);
+  text-decoration: none;
+}
+
+.sidebar-foot {
+  flex-wrap: wrap;
+}
+
+.sidebar-dating-link {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 183, 209, 0.32);
+  border-radius: 12px;
+  background: rgba(255, 120, 170, 0.1);
+  color: #ffb7d1;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sidebar-dating-link .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.sidebar-dating-link:hover {
+  background: rgba(255, 120, 170, 0.2);
+  text-decoration: none;
 }
 
 .dating-body {
