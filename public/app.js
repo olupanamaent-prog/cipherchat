@@ -3411,7 +3411,8 @@ async function askAi(messages, cfg = readAiConfig()) {
     throw new Error('The AI address must start with https://');
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
+  // Local models can need time to load on the first request.
+  const timer = setTimeout(() => controller.abort(), 90_000);
   try {
     // Thinking models such as Qwen3 spend the reply budget on hidden reasoning.
     // Ask them to answer directly when the provider supports reasoning_effort.
@@ -3437,6 +3438,11 @@ async function askAi(messages, cfg = readAiConfig()) {
       throw new Error('The model only sent hidden reasoning. Turn on reasoning_effort: none support or use a non-thinking model.');
     }
     throw new Error('The AI service sent no text.');
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('The AI service did not answer in 90 seconds. A local model may still be loading. Try again.');
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -3487,6 +3493,7 @@ function openAiToolsModal() {
   content.push(el('p', { class: 'field-hint', text: `Provider: ${cfg.model} at ${cfg.url}. The text you pick is sent to that provider. Do not use it for secrets.` }));
   const actions = el('div', { class: 'action-list' });
   const run = async (label, messages, place, trigger) => {
+    resetIdle();
     hideError(errorBox);
     clearNode(resultBox);
     for (const button of actions.querySelectorAll('button')) button.disabled = true;
@@ -3529,6 +3536,8 @@ function openAiToolsModal() {
         button.disabled = false;
         button.removeAttribute('aria-busy');
       }
+      // A slow local model can take longer than the idle lock timer.
+      resetIdle();
     }
   };
   const addTool = (label, prompt) => {
