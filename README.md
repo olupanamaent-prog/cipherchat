@@ -392,8 +392,12 @@ limits are real:
 - **AI tools (optional, off by default):** The sparkle button in a chat opens
   writing help (improve, shorten, friendlier tone) and reply suggestions.
   Cipher has no AI service of its own. You must add your own OpenAI-compatible
-  address, model, and API key in Settings. The key is kept only in this browser.
+  address, model, and API key in Settings.   The key is kept only in this browser.
   The text you pick is sent to that provider, so do not use it for secrets.
+  The AI window has a quick button for a local Ollama model
+  (`qwen3.5:9b-uncensored` at `http://localhost:11434/v1`, any key). It works
+  only when Ollama runs on the same computer and allows the Cipher origin
+  (`OLLAMA_ORIGINS`).
   Photo touch-up filters (enhance, black and white, warm) run on your device
   with no AI service.
 - **Not included yet:** one-way channels, communities, broadcast lists, event

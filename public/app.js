@@ -48,6 +48,7 @@ const PROXY_RULES_KEY = 'cipher.proxy.rules.v1';
 const ANY_FILES_KEY = 'cipher.files.any.v1';
 const TURN_KEY = 'cipher.turn.v1';
 const AI_KEY = 'cipher.ai.v1';
+const LOCAL_AI_PRESET = { url: 'http://localhost:11434/v1', model: 'qwen3.5:9b-uncensored', key: 'ollama' };
 const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
 const GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DB_NAME = 'cipher-vault';
@@ -3412,17 +3413,30 @@ async function askAi(messages, cfg = readAiConfig()) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {
+    // Thinking models such as Qwen3 spend the reply budget on hidden reasoning.
+    // Ask them to answer directly when the provider supports reasoning_effort.
+    const thinking = /qwen3/i.test(cfg.model);
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
-      body: JSON.stringify({ model: cfg.model, messages, max_tokens: 350, temperature: 0.4 }),
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        max_tokens: 500,
+        temperature: 0.4,
+        ...(thinking ? { reasoning_effort: 'none' } : {}),
+      }),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`The AI service refused the request (${response.status}). Check your key and model.`);
     const data = await response.json();
-    const text = data?.choices?.[0]?.message?.content;
-    if (typeof text !== 'string' || !text.trim()) throw new Error('The AI service sent no text.');
-    return text.trim();
+    const answer = data?.choices?.[0]?.message;
+    const text = answer?.content;
+    if (typeof text === 'string' && text.trim()) return text.trim();
+    if (typeof answer?.reasoning === 'string' && answer.reasoning.trim()) {
+      throw new Error('The model only sent hidden reasoning. Turn on reasoning_effort: none support or use a non-thinking model.');
+    }
+    throw new Error('The AI service sent no text.');
   } finally {
     clearTimeout(timer);
   }
@@ -3443,7 +3457,30 @@ function openAiToolsModal() {
       openSettingsModal();
       setTimeout(() => document.getElementById('settings-ai-url')?.focus(), 80);
     });
-    content.push(el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } }), openBtn));
+    const localBtn = el(
+      'button',
+      { class: 'btn btn-secondary', type: 'button' },
+      icon('sparkle'),
+      el('span', { text: 'Use local Ollama (qwen3.5:9b-uncensored)' }),
+    );
+    localBtn.addEventListener('click', () => {
+      writeAiConfig({ ...LOCAL_AI_PRESET });
+      toast('AI tools now use qwen3.5:9b-uncensored on localhost. Ollama must run on this computer.', 'success', 4200);
+      openAiToolsModal();
+    });
+    content.push(
+      el('p', {
+        class: 'field-hint',
+        text: 'The local button uses http://localhost:11434/v1. Ollama must run on this computer and allow the Cipher site origin (OLLAMA_ORIGINS).',
+      }),
+      el(
+        'div',
+        { class: 'modal-actions' },
+        el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } }),
+        localBtn,
+        openBtn,
+      ),
+    );
     openModal(content, 'ai');
     return;
   }
@@ -5400,6 +5437,13 @@ function openSettingsModal() {
   const aiMsg = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
   const saveAiBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'submit' }, icon('check'), el('span', { text: 'Save AI settings' }));
   const clearAiBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('trash'), el('span', { text: 'Turn off AI tools' }));
+  const localAiBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('sparkle'), el('span', { text: 'Fill local Ollama (qwen3.5:9b-uncensored)' }));
+  localAiBtn.addEventListener('click', () => {
+    aiUrlInput.value = LOCAL_AI_PRESET.url;
+    aiModelInput.value = LOCAL_AI_PRESET.model;
+    aiKeyInput.value = LOCAL_AI_PRESET.key;
+    hideError(aiMsg);
+  });
   const aiForm = el(
     'form',
     { class: 'modal-form', attrs: { novalidate: true } },
@@ -5411,7 +5455,7 @@ function openSettingsModal() {
       text: 'Cipher has no AI service of its own. Use any OpenAI-compatible chat completions address. The key is saved only in this browser. The text you pick in AI tools is sent to that provider.',
     }),
     aiMsg,
-    el('div', { class: 'modal-actions' }, clearAiBtn, saveAiBtn),
+    el('div', { class: 'modal-actions' }, clearAiBtn, localAiBtn, saveAiBtn),
   );
   aiForm.addEventListener('submit', (event) => {
     event.preventDefault();
