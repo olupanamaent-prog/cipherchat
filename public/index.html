@@ -355,6 +355,15 @@
           <span>1h history</span>
         </div>
 
+        <div id="notify-prompt" class="notify-prompt hidden">
+          <svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>
+          <span class="notify-prompt-text">Get a notification for new messages.</span>
+          <button class="btn btn-primary btn-xs" id="notify-enable-btn" type="button">Enable</button>
+          <button class="icon-btn" id="notify-dismiss-btn" type="button" aria-label="Dismiss notification prompt" title="Dismiss">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+
         <div id="chat-list" class="chat-list" role="list" aria-label="Conversations"></div>
 
         <footer class="sidebar-foot">

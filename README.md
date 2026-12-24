@@ -25,6 +25,7 @@ Open `http://127.0.0.1:3210`.
 | `HTTPS_KEY` | empty | TLS private key file (PEM) |
 | `HTTPS_CERT` | empty | TLS certificate file (PEM) |
 | `TRUST_PROXY` | `1` to enable | Read client IP from `X-Forwarded-For` behind a reverse proxy |
+| `ADMIN_USERNAMES` | empty | Comma list of Cipher usernames (for example `Boss_Admin`) that can review dating profiles. When set, new and edited dating profiles wait for admin approval. When empty, profiles show at once. |
 
 Plain HTTP is only for `127.0.0.1`. Before you let other people connect, use
 HTTPS. Set `HTTPS_KEY` and `HTTPS_CERT`, or put the server behind a TLS reverse
@@ -401,7 +402,8 @@ limits are real:
   Photo touch-up filters (enhance, black and white, warm) run on your device
   with no AI service.
 - **New message notifications (opt-in):** Settings → New message notifications
-  asks the browser for permission. When on, a new message shows a browser
+  asks the browser for permission. When notifications are off, a small prompt in
+  the chat list asks you to turn them on. When on, a new message shows a browser
   notification if you are not looking at that chat. A click opens the chat.
   Cipher has no push server, so notifications work only while Cipher is open
   in a tab or installed app and the vault is unlocked. The message text appears
@@ -409,14 +411,24 @@ limits are real:
 - **Cipher Dating:** The login page has a Cipher Dating link that opens
   `/dating.html`. Sign in with your Cipher email and password in that tab. You
   can create a dating profile (name, age 18+, gender, who you want to meet, a
-  short bio, and an optional photo), see other dating profiles, and select Like
-  or Pass. When two people both select Like, they match and get a **Chat in
-  Cipher** link. The link opens Cipher and prepares an add-contact request for
-  that username, so the chat itself stays end-to-end encrypted. Dating profiles,
-  likes, and matches are stored on the server in plain text; they are not
-  end-to-end encrypted. The server does not check age or identity, and there is
-  no report button. Remove your dating profile and matches from the edit
-  screen. Erasing your Cipher account also removes them.
+  short bio, an optional location such as a city or country, and an optional
+  photo), see other dating profiles, select Like or Pass, or select **Send chat
+  request**. A chat request asks the other person to talk. They see it in their
+  Chat requests list and can Accept or Decline. Accept makes a match. When two
+  people both select Like, they also match. A match gets a **Chat in Cipher**
+  link. The link opens Cipher and prepares an add-contact request for that
+  username, so the chat itself stays end-to-end encrypted.
+  To turn on profile review, set `ADMIN_USERNAMES` to the Cipher usernames of
+  your admins. Then new and edited profiles are pending until an admin selects
+  Approve or Reject in the Admin review list on the dating page. When
+  `ADMIN_USERNAMES` is empty, no review is done and profiles show at once.
+  Dating profiles, locations, photos, likes, chat requests, and matches are
+  stored on the server in plain text; they are not end-to-end encrypted. The
+  server does not check age or identity.
+  A website cannot block screenshots or screen recording. The browser and the
+  operating system control that, so Cipher Dating cannot stop them.
+  Remove your dating profile and matches from the edit screen. Erasing your
+  Cipher account also removes them.
 - **Not included yet:** one-way channels, communities, broadcast lists, event
   invites, live location sharing,
   disappearing-message timers other than 1 hour, two-step verification,

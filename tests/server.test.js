@@ -17,11 +17,11 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function startServer(dataDir) {
+function startServer(dataDir, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['server/index.js'], {
       cwd: ROOT,
-      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DATA_DIR: dataDir },
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DATA_DIR: dataDir, ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -907,12 +907,15 @@ test('Cipher server security and relay behaviour', async (t) => {
         gender: 'woman',
         lookingFor: 'men',
         bio: 'Likes hiking',
+        location: 'Berlin, Germany',
         photo: 'data:image/png;base64,iVBORw0KGgo=',
       },
     });
     assert.equal(danaProfile.status, 200);
     assert.equal(danaProfile.data.profile.username, 'Dana_Dating');
     assert.equal(danaProfile.data.profile.age, 29);
+    assert.equal(danaProfile.data.profile.location, 'Berlin, Germany');
+    assert.equal(danaProfile.data.profile.status, 'approved');
     assert.equal(danaProfile.data.profile.photo, 'data:image/png;base64,iVBORw0KGgo=');
 
     const evanProfile = await api('/api/dating/profile', {
@@ -971,6 +974,147 @@ test('Cipher server security and relay behaviour', async (t) => {
     assert.equal(gone.data.profile, null);
     const evanAfterDelete = await api('/api/dating/candidates', { token: evan.token });
     assert.equal(evanAfterDelete.data.profiles.some((person) => person.id === dana.id), false);
+  });
+
+  await t.test('dating admin review and chat requests', async () => {
+    const reviewDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cipher-review-test-'));
+    const reviewServer = await startServer(reviewDir, { ADMIN_USERNAMES: 'Boss_Admin' });
+    const base2 = reviewServer.base;
+    t.after(async () => {
+      reviewServer.child.kill();
+      await sleep(300);
+      try {
+        fs.rmSync(reviewDir, { recursive: true, force: true });
+      } catch {
+        /* Windows can hold SQLite files briefly */
+      }
+    });
+    async function api2(route, { method = 'GET', token, body } = {}) {
+      const finalHeaders = {};
+      if (body !== undefined) finalHeaders['Content-Type'] = 'application/json';
+      if (token) finalHeaders.Authorization = `Bearer ${token}`;
+      const response = await fetch(`${base2}${route}`, {
+        method,
+        headers: finalHeaders,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+      return { status: response.status, data };
+    }
+    async function makeUser(name, email, password) {
+      const identity = await generateIdentity();
+      const reg = await api2('/api/register', {
+        method: 'POST',
+        body: { username: name, email, password, publicBundle: identity.publicBundle },
+      });
+      assert.equal(reg.status, 201);
+      return { token: reg.data.token, id: reg.data.user.id };
+    }
+    const boss = await makeUser('Boss_Admin', 'boss@mailinator.com', 'boss-long-passphrase-88!');
+    const amy = await makeUser('Amy_Review', 'amy@mailinator.com', 'amy-long-passphrase-89!');
+    const ben = await makeUser('Ben_Review', 'ben@mailinator.com', 'ben-long-passphrase-90!');
+
+    const bossProfile = await api2('/api/dating/profile', {
+      method: 'POST',
+      token: boss.token,
+      body: { name: 'Boss', age: 34, gender: 'other', lookingFor: 'everyone', bio: 'Admin', location: 'Paris, France' },
+    });
+    assert.equal(bossProfile.data.profile.status, 'approved');
+    const bossInfo = await api2('/api/dating/profile', { token: boss.token });
+    assert.equal(bossInfo.data.isAdmin, true);
+    assert.equal(bossInfo.data.reviewEnabled, true);
+    const amyProfile = await api2('/api/dating/profile', {
+      method: 'POST',
+      token: amy.token,
+      body: { name: 'Amy', age: 27, gender: 'woman', lookingFor: 'men', bio: 'New here', location: 'Rome, Italy' },
+    });
+    assert.equal(amyProfile.data.profile.status, 'pending');
+    const amyInfo = await api2('/api/dating/profile', { token: amy.token });
+    assert.equal(amyInfo.data.isAdmin, false);
+    const benProfile = await api2('/api/dating/profile', {
+      method: 'POST',
+      token: ben.token,
+      body: { name: 'Ben', age: 30, gender: 'man', lookingFor: 'women', bio: 'Hello', location: 'Madrid, Spain' },
+    });
+    assert.equal(benProfile.data.profile.status, 'pending');
+
+    const bossCandidates = await api2('/api/dating/candidates', { token: boss.token });
+    assert.deepEqual(bossCandidates.data.profiles, []);
+    const amyAdminList = await api2('/api/dating/admin/profiles', { token: amy.token });
+    assert.equal(amyAdminList.status, 403);
+    const amyReview = await api2('/api/dating/admin/review', {
+      method: 'POST',
+      token: amy.token,
+      body: { userId: ben.id, action: 'approve' },
+    });
+    assert.equal(amyReview.status, 403);
+
+    const pendingSwipe = await api2('/api/dating/swipe', {
+      method: 'POST',
+      token: amy.token,
+      body: { targetId: boss.id, liked: true },
+    });
+    assert.equal(pendingSwipe.status, 403);
+
+    const adminList = await api2('/api/dating/admin/profiles', { token: boss.token });
+    assert.equal(adminList.status, 200);
+    assert.ok(adminList.data.profiles.some((person) => person.id === amy.id && person.status === 'pending'));
+    assert.equal(adminList.data.profiles.find((person) => person.id === amy.id).location, 'Rome, Italy');
+
+    const reject = await api2('/api/dating/admin/review', {
+      method: 'POST',
+      token: boss.token,
+      body: { userId: amy.id, action: 'reject' },
+    });
+    assert.equal(reject.status, 200);
+    assert.equal(reject.data.profile.status, 'rejected');
+    const approve = await api2('/api/dating/admin/review', {
+      method: 'POST',
+      token: boss.token,
+      body: { userId: ben.id, action: 'approve' },
+    });
+    assert.equal(approve.status, 200);
+    assert.equal(approve.data.profile.status, 'approved');
+
+    const afterReview = await api2('/api/dating/candidates', { token: boss.token });
+    assert.ok(afterReview.data.profiles.some((person) => person.id === ben.id));
+    assert.ok(!afterReview.data.profiles.some((person) => person.id === amy.id));
+
+    const request = await api2('/api/dating/request', {
+      method: 'POST',
+      token: ben.token,
+      body: { targetId: boss.id },
+    });
+    assert.equal(request.status, 200);
+    assert.equal(request.data.matched, false);
+    const benAfterRequest = await api2('/api/dating/candidates', { token: ben.token });
+    assert.equal(benAfterRequest.data.profiles.some((person) => person.id === boss.id), false);
+    const bossWithRequest = await api2('/api/dating/candidates', { token: boss.token });
+    assert.equal(bossWithRequest.data.requests.length, 1);
+    assert.equal(bossWithRequest.data.requests[0].username, 'Ben_Review');
+    assert.equal(bossWithRequest.data.requests[0].location, 'Madrid, Spain');
+
+    const accepted = await api2('/api/dating/request/respond', {
+      method: 'POST',
+      token: boss.token,
+      body: { fromId: ben.id, accept: true },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.data.matched, true);
+    assert.equal(accepted.data.match.username, 'Ben_Review');
+    const bossMatches = await api2('/api/dating/candidates', { token: boss.token });
+    assert.ok(bossMatches.data.matches.some((match) => match.id === ben.id));
+    assert.equal(bossMatches.data.requests.length, 0);
+    const benMatches = await api2('/api/dating/candidates', { token: ben.token });
+    assert.ok(benMatches.data.matches.some((match) => match.id === boss.id));
   });
 
   await t.test('wipe cookie erases the account, sessions, sockets, and queued data', async () => {

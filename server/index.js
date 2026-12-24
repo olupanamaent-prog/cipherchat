@@ -115,6 +115,8 @@ db.exec(`
     looking_for TEXT NOT NULL,
     bio TEXT NOT NULL,
     photo TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'approved',
     updated_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS dating_swipes (
@@ -124,7 +126,16 @@ db.exec(`
     created_at INTEGER NOT NULL,
     PRIMARY KEY (from_id, to_id)
   );
+  CREATE TABLE IF NOT EXISTS dating_requests (
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (from_id, to_id)
+  );
 `);
+const datingProfileColumns = new Set(db.prepare('PRAGMA table_info(dating_profiles)').all().map((column) => column.name));
+if (!datingProfileColumns.has('location')) db.exec("ALTER TABLE dating_profiles ADD COLUMN location TEXT NOT NULL DEFAULT ''");
+if (!datingProfileColumns.has('status')) db.exec("ALTER TABLE dating_profiles ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'");
 const accountColumns = new Set(db.prepare('PRAGMA table_info(accounts)').all().map((column) => column.name));
 if (!accountColumns.has('status_media')) db.exec("ALTER TABLE accounts ADD COLUMN status_media TEXT NOT NULL DEFAULT ''");
 if (!accountColumns.has('username')) db.exec('ALTER TABLE accounts ADD COLUMN username TEXT');
@@ -165,10 +176,11 @@ const MAX_GROUP_MEMBERS = 32;
 const MAX_GROUP_NAME = 40;
 const datingStmts = {
   upsertProfile: db.prepare(
-    `INSERT INTO dating_profiles (user_id, name, age, gender, looking_for, bio, photo, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO dating_profiles (user_id, name, age, gender, looking_for, bio, photo, location, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, age = excluded.age, gender = excluded.gender,
-       looking_for = excluded.looking_for, bio = excluded.bio, photo = excluded.photo, updated_at = excluded.updated_at`,
+       looking_for = excluded.looking_for, bio = excluded.bio, photo = excluded.photo, location = excluded.location,
+       status = excluded.status, updated_at = excluded.updated_at`,
   ),
   removeProfile: db.prepare('DELETE FROM dating_profiles WHERE user_id = ?'),
   upsertSwipe: db.prepare(
@@ -179,9 +191,23 @@ const datingStmts = {
   removeSwipesFor: db.prepare('DELETE FROM dating_swipes WHERE from_id = ? OR to_id = ?'),
   allProfiles: db.prepare('SELECT * FROM dating_profiles'),
   allSwipes: db.prepare('SELECT * FROM dating_swipes'),
+  upsertRequest: db.prepare(
+    `INSERT INTO dating_requests (from_id, to_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT(from_id, to_id) DO UPDATE SET created_at = excluded.created_at`,
+  ),
+  removeRequest: db.prepare('DELETE FROM dating_requests WHERE from_id = ? AND to_id = ?'),
+  removeRequestsFor: db.prepare('DELETE FROM dating_requests WHERE from_id = ? OR to_id = ?'),
+  allRequests: db.prepare('SELECT * FROM dating_requests'),
 };
-const datingProfiles = new Map(); // userId -> { id, name, age, gender, lookingFor, bio, photo, updatedAt }
+const datingProfiles = new Map(); // userId -> { id, name, age, gender, lookingFor, bio, photo, location, status, updatedAt }
 const datingSwipes = new Map(); // `${from}>${to}` -> { from, to, liked, createdAt }
+const datingRequests = new Map(); // `${from}>${to}` -> { from, to, createdAt }
+const DATING_ADMIN_USERNAMES = new Set(
+  String(process.env.ADMIN_USERNAMES || '')
+    .split(',')
+    .map((value) => value.trim().replace(/^@+/, '').toLowerCase())
+    .filter(Boolean),
+);
 const DATING_MIN_AGE = 18;
 const DATING_MAX_AGE = 99;
 const DATING_GENDERS = new Set(['woman', 'man', 'nonbinary', 'other']);
@@ -265,6 +291,8 @@ if (remoteStore) {
       lookingFor: String(row.looking_for || 'everyone'),
       bio: String(row.bio || '').slice(0, 300),
       photo: String(row.photo || ''),
+      location: String(row.location || '').slice(0, 60),
+      status: String(row.status || 'approved'),
       updatedAt: Number(row.updated_at) || 0,
     });
   }
@@ -273,6 +301,12 @@ if (remoteStore) {
     const to = String(row.to_id || '');
     if (!UUID_RE.test(from) || !UUID_RE.test(to)) continue;
     datingSwipes.set(`${from}>${to}`, { from, to, liked: Boolean(row.liked), createdAt: Number(row.created_at) || 0 });
+  }
+  for (const row of await remoteStore.loadDatingRequests()) {
+    const from = String(row.from_id || '');
+    const to = String(row.to_id || '');
+    if (!UUID_RE.test(from) || !UUID_RE.test(to)) continue;
+    datingRequests.set(`${from}>${to}`, { from, to, createdAt: Number(row.created_at) || 0 });
   }
 }
 for (const row of datingStmts.allProfiles.all()) {
@@ -284,6 +318,8 @@ for (const row of datingStmts.allProfiles.all()) {
     lookingFor: row.looking_for,
     bio: row.bio || '',
     photo: row.photo || '',
+    location: row.location || '',
+    status: row.status || 'approved',
     updatedAt: Number(row.updated_at) || 0,
   });
 }
@@ -292,6 +328,13 @@ for (const row of datingStmts.allSwipes.all()) {
     from: row.from_id,
     to: row.to_id,
     liked: Boolean(row.liked),
+    createdAt: Number(row.created_at) || 0,
+  });
+}
+for (const row of datingStmts.allRequests.all()) {
+  datingRequests.set(`${row.from_id}>${row.to_id}`, {
+    from: row.from_id,
+    to: row.to_id,
     createdAt: Number(row.created_at) || 0,
   });
 }
@@ -1609,6 +1652,13 @@ function cleanDatingText(value, max) {
     .join('');
 }
 
+const DATING_REVIEW_ENABLED = DATING_ADMIN_USERNAMES.size > 0;
+
+function isDatingAdmin(userId) {
+  const account = stmts.byId.get(userId);
+  return Boolean(account && DATING_ADMIN_USERNAMES.has(usernameFromRow(account).toLowerCase()));
+}
+
 function datingProfilePayload(profile) {
   const account = profile ? stmts.byId.get(profile.id) : null;
   if (!profile || !account) return null;
@@ -1621,6 +1671,8 @@ function datingProfilePayload(profile) {
     lookingFor: profile.lookingFor,
     bio: profile.bio,
     photo: profile.photo,
+    location: profile.location || '',
+    status: profile.status || 'approved',
     updatedAt: profile.updatedAt,
   };
 }
@@ -1642,6 +1694,8 @@ async function saveDatingProfile(profile) {
     profile.lookingFor,
     profile.bio,
     profile.photo,
+    profile.location || '',
+    profile.status || 'approved',
     profile.updatedAt,
   );
 }
@@ -1650,6 +1704,9 @@ async function removeDatingProfile(userId) {
   datingProfiles.delete(userId);
   for (const [key, swipe] of [...datingSwipes.entries()]) {
     if (swipe.from === userId || swipe.to === userId) datingSwipes.delete(key);
+  }
+  for (const [key, request] of [...datingRequests.entries()]) {
+    if (request.from === userId || request.to === userId) datingRequests.delete(key);
   }
   if (remoteStore) {
     try {
@@ -1660,6 +1717,7 @@ async function removeDatingProfile(userId) {
   }
   datingStmts.removeProfile.run(userId);
   datingStmts.removeSwipesFor.run(userId, userId);
+  datingStmts.removeRequestsFor.run(userId, userId);
 }
 
 async function saveDatingSwipe(swipe) {
@@ -1711,7 +1769,11 @@ async function handleDatingProfile(req, res, auth) {
   if (req.method === 'GET') {
     requireMethod(req, 'GET');
     enforceRate(`dating-profile-get:${auth.tokenHash}`, 120, 60 * 1000);
-    sendJson(res, 200, { profile: datingProfilePayload(datingProfiles.get(auth.userId)) });
+    sendJson(res, 200, {
+      profile: datingProfilePayload(datingProfiles.get(auth.userId)),
+      isAdmin: isDatingAdmin(auth.userId),
+      reviewEnabled: DATING_REVIEW_ENABLED,
+    });
     return;
   }
   if (req.method === 'DELETE') {
@@ -1735,11 +1797,14 @@ async function handleDatingProfile(req, res, auth) {
   const lookingFor = typeof body.lookingFor === 'string' && DATING_LOOKING.has(body.lookingFor) ? body.lookingFor : null;
   if (!lookingFor) throw new HttpError(400, 'Choose who you want to meet.', 'bad_dating');
   const bio = cleanDatingText(body.bio, 300);
+  const location = cleanDatingText(body.location, 60);
   const photo = typeof body.photo === 'string' ? body.photo : '';
   if (photo !== '' && (!DATING_PHOTO_RE.test(photo) || photo.length > MAX_DATING_PHOTO_CHARS)) {
     throw new HttpError(400, 'Use a small PNG, JPEG, or WebP photo.', 'bad_dating');
   }
-  const profile = { id: auth.userId, name, age, gender, lookingFor, bio, photo, updatedAt: Date.now() };
+  // When ADMIN_USERNAMES is set, new and edited profiles wait for admin review.
+  const status = isDatingAdmin(auth.userId) || !DATING_REVIEW_ENABLED ? 'approved' : 'pending';
+  const profile = { id: auth.userId, name, age, gender, lookingFor, bio, photo, location, status, updatedAt: Date.now() };
   await saveDatingProfile(profile);
   sendJson(res, 200, { profile: datingProfilePayload(profile) });
 }
@@ -1749,14 +1814,16 @@ async function handleDatingCandidates(req, res, auth) {
   enforceRate(`dating-candidates:${auth.tokenHash}`, 120, 60 * 1000);
   const me = datingProfiles.get(auth.userId);
   if (!me) {
-    sendJson(res, 200, { profiles: [], matches: [] });
+    sendJson(res, 200, { profiles: [], matches: [], requests: [] });
     return;
   }
   const profiles = [];
   for (const profile of datingProfiles.values()) {
     if (profile.id === auth.userId) continue;
+    if ((profile.status || 'approved') !== 'approved') continue;
     if (!stmts.byId.get(profile.id)) continue;
     if (datingSwipes.has(`${auth.userId}>${profile.id}`)) continue;
+    if (datingRequests.has(`${profile.id}>${auth.userId}`)) continue;
     const payload = datingProfilePayload(profile);
     if (payload) profiles.push(payload);
   }
@@ -1764,7 +1831,16 @@ async function handleDatingCandidates(req, res, auth) {
     const j = crypto.randomInt(i + 1);
     [profiles[i], profiles[j]] = [profiles[j], profiles[i]];
   }
-  sendJson(res, 200, { profiles: profiles.slice(0, 30), matches: datingMatchesFor(auth.userId) });
+  const requests = [];
+  for (const request of datingRequests.values()) {
+    if (request.to !== auth.userId) continue;
+    const sender = datingProfiles.get(request.from);
+    if (!sender || (sender.status || 'approved') !== 'approved') continue;
+    const payload = datingProfilePayload(sender);
+    if (payload) requests.push({ ...payload, requestedAt: request.createdAt });
+  }
+  requests.sort((a, b) => b.requestedAt - a.requestedAt);
+  sendJson(res, 200, { profiles: profiles.slice(0, 30), matches: datingMatchesFor(auth.userId), requests });
 }
 
 async function handleDatingSwipe(req, res, auth) {
@@ -1776,8 +1852,16 @@ async function handleDatingSwipe(req, res, auth) {
   const liked = body.liked === true;
   const me = datingProfiles.get(auth.userId);
   if (!me) throw new HttpError(400, 'Create your dating profile first.', 'no_dating_profile');
+  if ((me.status || 'approved') !== 'approved') {
+    throw new HttpError(403, 'Your profile is waiting for review.', 'profile_pending');
+  }
+  if (datingRequests.has(`${auth.userId}>${targetId}`)) {
+    throw new HttpError(409, 'You already sent a chat request to this profile.', 'already_responded');
+  }
   const target = datingProfiles.get(targetId);
-  if (!target || !stmts.byId.get(targetId)) throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  if (!target || !stmts.byId.get(targetId) || (target.status || 'approved') !== 'approved') {
+    throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  }
   const swipe = { from: auth.userId, to: targetId, liked, createdAt: Date.now() };
   await saveDatingSwipe(swipe);
   const back = datingSwipes.get(`${targetId}>${auth.userId}`);
@@ -1803,6 +1887,126 @@ async function handleDatingUnmatch(req, res, auth) {
   await removeDatingSwipe(auth.userId, targetId);
   await removeDatingSwipe(targetId, auth.userId);
   sendJson(res, 200, { ok: true });
+}
+
+async function saveDatingRequest(request) {
+  datingRequests.set(`${request.from}>${request.to}`, request);
+  if (remoteStore) {
+    try {
+      await remoteStore.saveDatingRequest(request);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.upsertRequest.run(request.from, request.to, request.createdAt);
+}
+
+async function removeDatingRequest(from, to) {
+  datingRequests.delete(`${from}>${to}`);
+  if (remoteStore) {
+    try {
+      await remoteStore.deleteDatingRequest(from, to);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.removeRequest.run(from, to);
+}
+
+function datingMatchPayload(target, matchedAt) {
+  const account = stmts.byId.get(target.id);
+  if (!account) return null;
+  return {
+    id: target.id,
+    username: usernameFromRow(account),
+    name: target.name,
+    photo: target.photo,
+    matchedAt,
+  };
+}
+
+// A chat request works like a hidden Like. If the other person also sent a
+// request, the two become a match at once.
+async function handleDatingRequest(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`dating-request:${auth.tokenHash}`, 120, 60 * 1000);
+  const body = await readJsonBody(req);
+  const targetId = typeof body.targetId === 'string' && UUID_RE.test(body.targetId) ? body.targetId : null;
+  if (!targetId || targetId === auth.userId) throw new HttpError(400, 'Choose a profile first.', 'bad_dating');
+  const me = datingProfiles.get(auth.userId);
+  if (!me) throw new HttpError(400, 'Create your dating profile first.', 'no_dating_profile');
+  if ((me.status || 'approved') !== 'approved') throw new HttpError(403, 'Your profile is waiting for review.', 'profile_pending');
+  const target = datingProfiles.get(targetId);
+  if (!target || !stmts.byId.get(targetId) || (target.status || 'approved') !== 'approved') {
+    throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  }
+  if (datingSwipes.has(`${auth.userId}>${targetId}`)) {
+    throw new HttpError(409, 'You already responded to this profile.', 'already_responded');
+  }
+  const now = Date.now();
+  const reverse = datingRequests.get(`${targetId}>${auth.userId}`);
+  if (reverse) {
+    await saveDatingSwipe({ from: auth.userId, to: targetId, liked: true, createdAt: now });
+    await saveDatingSwipe({ from: targetId, to: auth.userId, liked: true, createdAt: now });
+    await removeDatingRequest(targetId, auth.userId);
+    await removeDatingRequest(auth.userId, targetId);
+    sendJson(res, 200, { requested: true, matched: true, match: datingMatchPayload(target, now) });
+    return;
+  }
+  await saveDatingSwipe({ from: auth.userId, to: targetId, liked: false, createdAt: now });
+  await saveDatingRequest({ from: auth.userId, to: targetId, createdAt: now });
+  sendJson(res, 200, { requested: true, matched: false, match: null });
+}
+
+async function handleDatingRequestRespond(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`dating-request-respond:${auth.tokenHash}`, 240, 60 * 1000);
+  const body = await readJsonBody(req);
+  const fromId = typeof body.fromId === 'string' && UUID_RE.test(body.fromId) ? body.fromId : null;
+  const accept = body.accept === true;
+  if (!fromId || fromId === auth.userId) throw new HttpError(400, 'Choose a request first.', 'bad_dating');
+  if (!datingRequests.has(`${fromId}>${auth.userId}`)) throw new HttpError(404, 'This request is no longer there.', 'not_found');
+  const sender = datingProfiles.get(fromId);
+  if (!sender || (sender.status || 'approved') !== 'approved') throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  const now = Date.now();
+  await removeDatingRequest(fromId, auth.userId);
+  if (accept) {
+    await saveDatingSwipe({ from: fromId, to: auth.userId, liked: true, createdAt: now });
+    await saveDatingSwipe({ from: auth.userId, to: fromId, liked: true, createdAt: now });
+    await removeDatingRequest(auth.userId, fromId);
+    sendJson(res, 200, { ok: true, matched: true, match: datingMatchPayload(sender, now) });
+    return;
+  }
+  await saveDatingSwipe({ from: auth.userId, to: fromId, liked: false, createdAt: now });
+  sendJson(res, 200, { ok: true, matched: false, match: null });
+}
+
+async function handleDatingAdminProfiles(req, res, auth) {
+  requireMethod(req, 'GET');
+  if (!isDatingAdmin(auth.userId)) throw new HttpError(403, 'Only dating admins can review profiles.', 'forbidden');
+  enforceRate(`dating-admin-list:${auth.tokenHash}`, 120, 60 * 1000);
+  const profiles = [];
+  for (const profile of datingProfiles.values()) {
+    const payload = datingProfilePayload(profile);
+    if (payload) profiles.push(payload);
+  }
+  profiles.sort((a, b) => b.updatedAt - a.updatedAt);
+  sendJson(res, 200, { profiles, reviewEnabled: DATING_REVIEW_ENABLED });
+}
+
+async function handleDatingAdminReview(req, res, auth) {
+  requireJsonPost(req);
+  if (!isDatingAdmin(auth.userId)) throw new HttpError(403, 'Only dating admins can review profiles.', 'forbidden');
+  enforceRate(`dating-admin-review:${auth.tokenHash}`, 300, 60 * 1000);
+  const body = await readJsonBody(req);
+  const userId = typeof body.userId === 'string' && UUID_RE.test(body.userId) ? body.userId : null;
+  const action = body.action;
+  if (!userId || (action !== 'approve' && action !== 'reject')) throw new HttpError(400, 'Choose a profile and an action.', 'bad_dating');
+  const profile = datingProfiles.get(userId);
+  if (!profile) throw new HttpError(404, 'This profile is no longer there.', 'not_found');
+  profile.status = action === 'approve' ? 'approved' : 'rejected';
+  await saveDatingProfile(profile);
+  sendJson(res, 200, { profile: datingProfilePayload(profile) });
 }
 
 // ---------- Groups (admin-only posting) ----------
@@ -2110,6 +2314,22 @@ async function handleRequest(req, res) {
   }
   if (pathname === '/api/dating/unmatch') {
     await handleDatingUnmatch(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/request') {
+    await handleDatingRequest(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/request/respond') {
+    await handleDatingRequestRespond(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/admin/profiles') {
+    await handleDatingAdminProfiles(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/admin/review') {
+    await handleDatingAdminReview(req, res, requireAuth(req));
     return;
   }
   if (pathname === '/api/profile') {

@@ -157,6 +157,9 @@ const dom = {
   profileBtn: $('#profile-btn'),
   newGroupBtn: $('#new-group-btn'),
   addContactBtn: $('#add-contact-btn'),
+  notifyPrompt: $('#notify-prompt'),
+  notifyEnableBtn: $('#notify-enable-btn'),
+  notifyDismissBtn: $('#notify-dismiss-btn'),
   settingsBtn: $('#settings-btn'),
   chatSearch: $('#chat-search'),
   chatFilters: $('#chat-filters'),
@@ -295,8 +298,25 @@ function storageRemove(key) {
 
 // ---------- New message notifications ----------
 
+const NOTIFY_DISMISS_KEY = 'cipher.notify.dismissed';
+
 function notificationsEnabled() {
   return storageGet(NOTIFY_KEY) === '1' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+}
+
+function updateNotifyPrompt() {
+  if (!dom.notifyPrompt) return;
+  const supported = typeof Notification !== 'undefined' && globalThis.isSecureContext;
+  const show =
+    supported &&
+    state.screen === 'app' &&
+    !notificationsEnabled() &&
+    Notification.permission !== 'denied' &&
+    storageGet(NOTIFY_DISMISS_KEY) !== '1';
+  dom.notifyPrompt.classList.toggle('hidden', !show);
+  if (dom.notifyEnableBtn) {
+    dom.notifyEnableBtn.textContent = Notification.permission === 'granted' ? 'Turn on' : 'Enable';
+  }
 }
 
 async function requestMessageNotifications() {
@@ -1712,6 +1732,7 @@ function chatItemEl(chat) {
 
 function renderChatList() {
   if (!state.vault) return;
+  updateNotifyPrompt();
   clearNode(dom.chatList);
   const profile = state.vault.profile;
   const chats = [
@@ -5620,11 +5641,13 @@ function openSettingsModal() {
   enableNotifyBtn.addEventListener('click', async () => {
     await requestMessageNotifications();
     paintNotify();
+    updateNotifyPrompt();
   });
   disableNotifyBtn.addEventListener('click', () => {
     storageRemove(NOTIFY_KEY);
     toast('Message notifications are off in Cipher.', 'info');
     paintNotify();
+    updateNotifyPrompt();
   });
   paintNotify();
   const notifySection = el(
@@ -7674,6 +7697,18 @@ function bindEvents() {
   dom.profileBtn.addEventListener('click', openSettingsModal);
   dom.settingsBtn.addEventListener('click', openSettingsModal);
   dom.addContactBtn.addEventListener('click', openAddContactModal);
+  if (dom.notifyEnableBtn) {
+    dom.notifyEnableBtn.addEventListener('click', async () => {
+      await requestMessageNotifications();
+      updateNotifyPrompt();
+    });
+  }
+  if (dom.notifyDismissBtn) {
+    dom.notifyDismissBtn.addEventListener('click', () => {
+      storageSet(NOTIFY_DISMISS_KEY, '1');
+      updateNotifyPrompt();
+    });
+  }
   dom.emptyAddBtn.addEventListener('click', openAddContactModal);
   if (dom.newGroupBtn) dom.newGroupBtn.addEventListener('click', openNewGroupModal);
   if (dom.aiBtn) dom.aiBtn.addEventListener('click', openAiToolsModal);

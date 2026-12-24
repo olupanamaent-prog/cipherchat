@@ -61,8 +61,19 @@ CREATE TABLE IF NOT EXISTS cipher_dating_profiles (
   looking_for TEXT NOT NULL,
   bio TEXT NOT NULL,
   photo TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'approved',
   updated_at BIGINT NOT NULL
 );
+ALTER TABLE cipher_dating_profiles ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT '';
+ALTER TABLE cipher_dating_profiles ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved';
+CREATE TABLE IF NOT EXISTS cipher_dating_requests (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+);
+CREATE INDEX IF NOT EXISTS cipher_dating_requests_to_idx ON cipher_dating_requests (to_id);
 CREATE TABLE IF NOT EXISTS cipher_dating_swipes (
   from_id TEXT NOT NULL,
   to_id TEXT NOT NULL,
@@ -183,15 +194,15 @@ export async function connectRemoteStore(connectionString) {
 
     async loadDatingProfiles() {
       const { rows } = await q(
-        'SELECT user_id, name, age, gender, looking_for, bio, photo, updated_at FROM cipher_dating_profiles',
+        'SELECT user_id, name, age, gender, looking_for, bio, photo, location, status, updated_at FROM cipher_dating_profiles',
       );
       return rows;
     },
 
     async saveDatingProfile(profile) {
       await q(
-        `INSERT INTO cipher_dating_profiles (user_id, name, age, gender, looking_for, bio, photo, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO cipher_dating_profiles (user_id, name, age, gender, looking_for, bio, photo, location, status, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (user_id) DO UPDATE SET
            name = EXCLUDED.name,
            age = EXCLUDED.age,
@@ -199,12 +210,26 @@ export async function connectRemoteStore(connectionString) {
            looking_for = EXCLUDED.looking_for,
            bio = EXCLUDED.bio,
            photo = EXCLUDED.photo,
+           location = EXCLUDED.location,
+           status = EXCLUDED.status,
            updated_at = EXCLUDED.updated_at`,
-        [profile.id, profile.name, profile.age, profile.gender, profile.lookingFor, profile.bio, profile.photo, profile.updatedAt],
+        [
+          profile.id,
+          profile.name,
+          profile.age,
+          profile.gender,
+          profile.lookingFor,
+          profile.bio,
+          profile.photo,
+          profile.location || '',
+          profile.status || 'approved',
+          profile.updatedAt,
+        ],
       );
     },
 
     async deleteDatingProfile(userId) {
+      await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);
     },
@@ -227,8 +252,26 @@ export async function connectRemoteStore(connectionString) {
       await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 AND to_id = $2', [fromId, toId]);
     },
 
+    async loadDatingRequests() {
+      const { rows } = await q('SELECT from_id, to_id, created_at FROM cipher_dating_requests');
+      return rows;
+    },
+
+    async saveDatingRequest(request) {
+      await q(
+        `INSERT INTO cipher_dating_requests (from_id, to_id, created_at) VALUES ($1, $2, $3)
+         ON CONFLICT (from_id, to_id) DO UPDATE SET created_at = EXCLUDED.created_at`,
+        [request.from, request.to, request.createdAt],
+      );
+    },
+
+    async deleteDatingRequest(fromId, toId) {
+      await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 AND to_id = $2', [fromId, toId]);
+    },
+
     // Removes the account and every waiting message linked to it.
     async deleteAccount(userId) {
+      await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);
       await q('DELETE FROM cipher_pending WHERE recipient_id = $1 OR from_id = $1', [userId]);

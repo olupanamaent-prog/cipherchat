@@ -14,6 +14,10 @@
     profile: null,
     candidates: [],
     matches: [],
+    requests: [],
+    isAdmin: false,
+    reviewEnabled: false,
+    adminProfiles: [],
     lastMatch: null,
     flash: '',
     busy: false,
@@ -188,6 +192,9 @@
     state.profile = null;
     state.candidates = [];
     state.matches = [];
+    state.requests = [];
+    state.adminProfiles = [];
+    state.isAdmin = false;
     state.lastMatch = null;
   }
 
@@ -199,6 +206,8 @@
     try {
       const profileData = await api('/api/dating/profile');
       state.profile = profileData.profile || null;
+      state.isAdmin = profileData.isAdmin === true;
+      state.reviewEnabled = profileData.reviewEnabled === true;
       if (!state.profile) {
         renderProfileForm();
         return;
@@ -206,6 +215,17 @@
       const data = await api('/api/dating/candidates');
       state.candidates = Array.isArray(data.profiles) ? data.profiles : [];
       state.matches = Array.isArray(data.matches) ? data.matches : [];
+      state.requests = Array.isArray(data.requests) ? data.requests : [];
+      if (state.isAdmin) {
+        try {
+          const adminData = await api('/api/dating/admin/profiles');
+          state.adminProfiles = Array.isArray(adminData.profiles) ? adminData.profiles : [];
+        } catch {
+          state.adminProfiles = [];
+        }
+      } else {
+        state.adminProfiles = [];
+      }
       renderBrowse();
     } catch (error) {
       if (error.status === 401) {
@@ -302,6 +322,21 @@
     });
     bioField.append(bioLabel, bioInput, bioCount);
 
+    const locationField = h('div', 'dating-field');
+    const locationLabel = h('label', null, 'Location (optional)');
+    locationLabel.htmlFor = 'dating-location';
+    const locationInput = h('input');
+    locationInput.id = 'dating-location';
+    locationInput.type = 'text';
+    locationInput.maxLength = 60;
+    locationInput.placeholder = 'e.g. Berlin, Germany';
+    locationInput.value = state.profile?.location || '';
+    locationField.append(
+      locationLabel,
+      locationInput,
+      h('p', 'dating-hint', 'A city or country only. Do not enter your street address. Other dating users can see this.'),
+    );
+
     const photoField = h('div', 'dating-field');
     const photoLabel = h('label', null, 'Photo (optional)');
     const photoRow = h('div', 'dating-photo-row');
@@ -389,6 +424,7 @@
             gender: genderSelect.value,
             lookingFor: lookingSelect.value,
             bio,
+            location: locationInput.value.trim(),
             photo: state.photo,
           },
         });
@@ -410,7 +446,7 @@
       }
     });
 
-    form.append(nameField, row, lookingField, bioField, photoField, errorBox, actions);
+    form.append(nameField, row, lookingField, bioField, locationField, photoField, errorBox, actions);
 
     if (editing) {
       const removeBtn = h('button', 'btn btn-secondary btn-xs dating-remove-profile');
@@ -544,6 +580,165 @@
     }
   }
 
+  function statusBanner() {
+    const status = state.profile?.status || 'approved';
+    if (status === 'pending') {
+      return showFlash('Your profile is waiting for admin review. Other people cannot see it yet.', 'info');
+    }
+    if (status === 'rejected') {
+      return showFlash('An admin did not approve your profile. Edit it and save again for a new review.', 'error');
+    }
+    return null;
+  }
+
+  function requestsSection() {
+    if (!state.requests.length) return null;
+    const section = h('section', 'dating-section');
+    section.append(h('h2', null, `Chat requests (${state.requests.length})`));
+    const list = h('div', 'dating-matches');
+    for (const person of state.requests) {
+      const row = h('div', 'dating-match-row');
+      row.append(avatarNode(person, 'dating-avatar dating-avatar-small'));
+      const info = h('div', 'dating-match-info');
+      info.append(h('strong', null, `${person.name}, ${person.age}`));
+      info.append(h('span', 'dating-username', person.location ? `@${person.username} · ${person.location}` : `@${person.username}`));
+      if (person.bio) info.append(h('span', 'dating-hint', person.bio));
+      const accept = h('button', 'btn btn-primary btn-xs');
+      accept.type = 'button';
+      accept.textContent = 'Accept';
+      accept.disabled = state.busy;
+      accept.addEventListener('click', () => {
+        void respondRequest(person.id, true);
+      });
+      const decline = h('button', 'btn btn-secondary btn-xs');
+      decline.type = 'button';
+      decline.textContent = 'Decline';
+      decline.disabled = state.busy;
+      decline.addEventListener('click', () => {
+        void respondRequest(person.id, false);
+      });
+      row.append(info, accept, decline);
+      list.append(row);
+    }
+    section.append(list, h('p', 'dating-hint', 'Accept makes a match so you can chat in Cipher. Decline removes the request.'));
+    return section;
+  }
+
+  function adminSection() {
+    if (!state.isAdmin) return null;
+    const section = h('section', 'dating-section dating-admin');
+    const pending = state.adminProfiles.filter((person) => person.status === 'pending').length;
+    section.append(h('h2', null, `Admin review (${pending} waiting)`));
+    if (!state.adminProfiles.length) {
+      section.append(h('p', 'dating-hint', 'No dating profiles yet.'));
+      return section;
+    }
+    const list = h('div', 'dating-matches');
+    for (const person of state.adminProfiles) {
+      const row = h('div', 'dating-match-row');
+      row.append(avatarNode(person, 'dating-avatar dating-avatar-small'));
+      const info = h('div', 'dating-match-info');
+      info.append(h('strong', null, `${person.name}, ${person.age} · @${person.username}`));
+      const meta = h('span', 'dating-hint');
+      const parts = [];
+      if (person.location) parts.push(person.location);
+      parts.push(`Status: ${person.status || 'approved'}`);
+      meta.textContent = parts.join(' · ');
+      info.append(meta);
+      if (person.bio) info.append(h('span', 'dating-hint', person.bio));
+      const approve = h('button', 'btn btn-primary btn-xs');
+      approve.type = 'button';
+      approve.textContent = 'Approve';
+      approve.disabled = state.busy || person.status === 'approved';
+      approve.addEventListener('click', () => {
+        void reviewProfile(person.id, 'approve');
+      });
+      const reject = h('button', 'btn btn-secondary btn-xs');
+      reject.type = 'button';
+      reject.textContent = 'Reject';
+      reject.disabled = state.busy || person.status === 'rejected';
+      reject.addEventListener('click', () => {
+        void reviewProfile(person.id, 'reject');
+      });
+      row.append(info, approve, reject);
+      list.append(row);
+    }
+    section.append(list);
+    return section;
+  }
+
+  async function requestChat(targetId, targetName) {
+    if (state.busy) return;
+    state.busy = true;
+    state.flash = '';
+    try {
+      const data = await api('/api/dating/request', { method: 'POST', body: { targetId } });
+      state.candidates = state.candidates.filter((profile) => profile.id !== targetId);
+      if (data.matched && data.match) {
+        state.lastMatch = data.match;
+        state.matches = [data.match, ...state.matches.filter((match) => match.id !== data.match.id)];
+      } else {
+        state.flash = `Chat request sent to ${targetName}.`;
+      }
+      state.busy = false;
+      renderBrowse();
+    } catch (error) {
+      state.busy = false;
+      if (error.status === 401) {
+        state.token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderLogin('Your session ended. Sign in again.');
+        return;
+      }
+      state.flash = error.message || 'Could not send the chat request.';
+      renderBrowse();
+    }
+  }
+
+  async function respondRequest(fromId, accept) {
+    if (state.busy) return;
+    state.busy = true;
+    state.flash = '';
+    try {
+      const data = await api('/api/dating/request/respond', { method: 'POST', body: { fromId, accept } });
+      state.requests = state.requests.filter((person) => person.id !== fromId);
+      if (accept && data.matched && data.match) {
+        state.lastMatch = data.match;
+        state.matches = [data.match, ...state.matches.filter((match) => match.id !== data.match.id)];
+      } else if (!accept) {
+        state.flash = 'Request declined.';
+      }
+      state.busy = false;
+      renderBrowse();
+    } catch (error) {
+      state.busy = false;
+      state.flash = error.message || 'Could not answer the request.';
+      renderBrowse();
+    }
+  }
+
+  async function reviewProfile(userId, action) {
+    if (state.busy) return;
+    state.busy = true;
+    state.flash = '';
+    try {
+      await api('/api/dating/admin/review', { method: 'POST', body: { userId, action } });
+      state.flash = action === 'approve' ? 'Profile approved.' : 'Profile rejected.';
+      state.busy = false;
+      await loadApp();
+    } catch (error) {
+      state.busy = false;
+      if (error.status === 401) {
+        state.token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderLogin('Your session ended. Sign in again.');
+        return;
+      }
+      state.flash = error.message || 'Could not review the profile.';
+      renderBrowse();
+    }
+  }
+
   function renderBrowse() {
     clearRoot();
     const shell = h('div', 'dating-browse');
@@ -573,9 +768,16 @@
     shell.append(top);
 
     if (state.flash) {
-      const flash = showFlash(state.flash, /saved|removed/i.test(state.flash) ? 'info' : 'error');
+      const flash = showFlash(state.flash, /saved|removed|sent|approved|declined/i.test(state.flash) ? 'info' : 'error');
       shell.append(flash);
     }
+
+    const statusNode = statusBanner();
+    if (statusNode) shell.append(statusNode);
+    const adminNode = adminSection();
+    if (adminNode) shell.append(adminNode);
+    const requestNode = requestsSection();
+    if (requestNode) shell.append(requestNode);
 
     if (state.lastMatch) {
       const banner = h('div', 'dating-match-banner');
@@ -602,6 +804,7 @@
       const info = h('div', 'dating-person-info');
       info.append(h('h3', null, `${person.name}, ${person.age}`));
       info.append(h('p', 'dating-username', `@${person.username}`));
+      if (person.location) info.append(h('p', 'dating-location', person.location));
       info.append(h('p', 'dating-bio', person.bio || 'No bio yet.'));
       info.append(
         h('p', 'dating-meta', `${GENDER_LABELS[person.gender] || 'Person'} · Looking for ${(LOOKING_LABELS[person.lookingFor] || 'everyone').toLowerCase()}`),
@@ -623,7 +826,18 @@
         void swipe(person.id, true);
       });
       actions.append(passBtn, likeBtn);
-      card.append(actions);
+      const requestBtn = h('button', 'btn btn-secondary dating-request-btn');
+      requestBtn.type = 'button';
+      requestBtn.append(icon('i-send'), h('span', null, 'Send chat request'));
+      requestBtn.disabled = state.busy || (state.profile?.status || 'approved') !== 'approved';
+      requestBtn.addEventListener('click', () => {
+        void requestChat(person.id, person.name);
+      });
+      card.append(
+        actions,
+        h('p', 'dating-hint', 'A chat request tells this person you want to talk. If they accept, you match and can chat in Cipher.'),
+        requestBtn,
+      );
       discover.append(card);
       if (state.candidates.length > 1) {
         discover.append(h('p', 'dating-hint', `${state.candidates.length - 1} more ${state.candidates.length - 1 === 1 ? 'profile' : 'profiles'} after this one.`));
