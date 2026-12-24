@@ -107,6 +107,23 @@ db.exec(`
     created_by TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS dating_profiles (
+    user_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    age INTEGER NOT NULL,
+    gender TEXT NOT NULL,
+    looking_for TEXT NOT NULL,
+    bio TEXT NOT NULL,
+    photo TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS dating_swipes (
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    liked INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (from_id, to_id)
+  );
 `);
 const accountColumns = new Set(db.prepare('PRAGMA table_info(accounts)').all().map((column) => column.name));
 if (!accountColumns.has('status_media')) db.exec("ALTER TABLE accounts ADD COLUMN status_media TEXT NOT NULL DEFAULT ''");
@@ -146,6 +163,31 @@ const groupStmts = {
 const groups = new Map(); // groupId -> { id, name, members, admins, adminOnly, createdBy, createdAt }
 const MAX_GROUP_MEMBERS = 32;
 const MAX_GROUP_NAME = 40;
+const datingStmts = {
+  upsertProfile: db.prepare(
+    `INSERT INTO dating_profiles (user_id, name, age, gender, looking_for, bio, photo, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, age = excluded.age, gender = excluded.gender,
+       looking_for = excluded.looking_for, bio = excluded.bio, photo = excluded.photo, updated_at = excluded.updated_at`,
+  ),
+  removeProfile: db.prepare('DELETE FROM dating_profiles WHERE user_id = ?'),
+  upsertSwipe: db.prepare(
+    `INSERT INTO dating_swipes (from_id, to_id, liked, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(from_id, to_id) DO UPDATE SET liked = excluded.liked, created_at = excluded.created_at`,
+  ),
+  removeSwipe: db.prepare('DELETE FROM dating_swipes WHERE from_id = ? AND to_id = ?'),
+  removeSwipesFor: db.prepare('DELETE FROM dating_swipes WHERE from_id = ? OR to_id = ?'),
+  allProfiles: db.prepare('SELECT * FROM dating_profiles'),
+  allSwipes: db.prepare('SELECT * FROM dating_swipes'),
+};
+const datingProfiles = new Map(); // userId -> { id, name, age, gender, lookingFor, bio, photo, updatedAt }
+const datingSwipes = new Map(); // `${from}>${to}` -> { from, to, liked, createdAt }
+const DATING_MIN_AGE = 18;
+const DATING_MAX_AGE = 99;
+const DATING_GENDERS = new Set(['woman', 'man', 'nonbinary', 'other']);
+const DATING_LOOKING = new Set(['women', 'men', 'everyone']);
+const DATING_PHOTO_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const MAX_DATING_PHOTO_CHARS = 400_000;
 
 // Load accounts into the in-memory working database when DATABASE_URL is set.
 if (remoteStore) {
@@ -208,6 +250,48 @@ for (const row of groupStmts.all.all()) {
     admins: Array.isArray(admins) ? admins : [],
     adminOnly: Boolean(row.admin_only),
     createdBy: row.created_by,
+    createdAt: Number(row.created_at) || 0,
+  });
+}
+if (remoteStore) {
+  for (const row of await remoteStore.loadDatingProfiles()) {
+    const id = String(row.user_id || '');
+    if (!UUID_RE.test(id)) continue;
+    datingProfiles.set(id, {
+      id,
+      name: String(row.name || '').slice(0, 40),
+      age: Number(row.age) || 0,
+      gender: String(row.gender || 'other'),
+      lookingFor: String(row.looking_for || 'everyone'),
+      bio: String(row.bio || '').slice(0, 300),
+      photo: String(row.photo || ''),
+      updatedAt: Number(row.updated_at) || 0,
+    });
+  }
+  for (const row of await remoteStore.loadDatingSwipes()) {
+    const from = String(row.from_id || '');
+    const to = String(row.to_id || '');
+    if (!UUID_RE.test(from) || !UUID_RE.test(to)) continue;
+    datingSwipes.set(`${from}>${to}`, { from, to, liked: Boolean(row.liked), createdAt: Number(row.created_at) || 0 });
+  }
+}
+for (const row of datingStmts.allProfiles.all()) {
+  datingProfiles.set(row.user_id, {
+    id: row.user_id,
+    name: row.name,
+    age: Number(row.age) || 0,
+    gender: row.gender,
+    lookingFor: row.looking_for,
+    bio: row.bio || '',
+    photo: row.photo || '',
+    updatedAt: Number(row.updated_at) || 0,
+  });
+}
+for (const row of datingStmts.allSwipes.all()) {
+  datingSwipes.set(`${row.from_id}>${row.to_id}`, {
+    from: row.from_id,
+    to: row.to_id,
+    liked: Boolean(row.liked),
     createdAt: Number(row.created_at) || 0,
   });
 }
@@ -755,6 +839,7 @@ function callParticipantGone(userId, callId) {
 }
 
 async function deleteAccount(userId) {
+  await removeDatingProfile(userId);
   if (remoteStore) await remoteStore.deleteAccount(userId);
   const sockets = [...(socketsByUser.get(userId) || [])];
   for (const ws of sockets) {
@@ -1511,6 +1596,215 @@ async function handleWipe(req, res) {
   res.end();
 }
 
+// ---------- Cipher Dating ----------
+
+function cleanDatingText(value, max) {
+  return Array.from(
+    String(value ?? '')
+      .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .slice(0, max)
+    .join('');
+}
+
+function datingProfilePayload(profile) {
+  const account = profile ? stmts.byId.get(profile.id) : null;
+  if (!profile || !account) return null;
+  return {
+    id: profile.id,
+    username: usernameFromRow(account),
+    name: profile.name,
+    age: profile.age,
+    gender: profile.gender,
+    lookingFor: profile.lookingFor,
+    bio: profile.bio,
+    photo: profile.photo,
+    updatedAt: profile.updatedAt,
+  };
+}
+
+async function saveDatingProfile(profile) {
+  datingProfiles.set(profile.id, profile);
+  if (remoteStore) {
+    try {
+      await remoteStore.saveDatingProfile(profile);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.upsertProfile.run(
+    profile.id,
+    profile.name,
+    profile.age,
+    profile.gender,
+    profile.lookingFor,
+    profile.bio,
+    profile.photo,
+    profile.updatedAt,
+  );
+}
+
+async function removeDatingProfile(userId) {
+  datingProfiles.delete(userId);
+  for (const [key, swipe] of [...datingSwipes.entries()]) {
+    if (swipe.from === userId || swipe.to === userId) datingSwipes.delete(key);
+  }
+  if (remoteStore) {
+    try {
+      await remoteStore.deleteDatingProfile(userId);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.removeProfile.run(userId);
+  datingStmts.removeSwipesFor.run(userId, userId);
+}
+
+async function saveDatingSwipe(swipe) {
+  datingSwipes.set(`${swipe.from}>${swipe.to}`, swipe);
+  if (remoteStore) {
+    try {
+      await remoteStore.saveDatingSwipe(swipe);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.upsertSwipe.run(swipe.from, swipe.to, swipe.liked ? 1 : 0, swipe.createdAt);
+}
+
+async function removeDatingSwipe(from, to) {
+  datingSwipes.delete(`${from}>${to}`);
+  if (remoteStore) {
+    try {
+      await remoteStore.deleteDatingSwipe(from, to);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.removeSwipe.run(from, to);
+}
+
+function datingMatchesFor(userId) {
+  const matches = [];
+  for (const swipe of datingSwipes.values()) {
+    if (swipe.from !== userId || !swipe.liked) continue;
+    const back = datingSwipes.get(`${swipe.to}>${userId}`);
+    if (!back || !back.liked) continue;
+    const other = datingProfiles.get(swipe.to);
+    const account = stmts.byId.get(swipe.to);
+    if (!other || !account) continue;
+    matches.push({
+      id: other.id,
+      username: usernameFromRow(account),
+      name: other.name,
+      photo: other.photo,
+      matchedAt: Math.max(swipe.createdAt, back.createdAt),
+    });
+  }
+  matches.sort((a, b) => b.matchedAt - a.matchedAt);
+  return matches;
+}
+
+async function handleDatingProfile(req, res, auth) {
+  if (req.method === 'GET') {
+    requireMethod(req, 'GET');
+    enforceRate(`dating-profile-get:${auth.tokenHash}`, 120, 60 * 1000);
+    sendJson(res, 200, { profile: datingProfilePayload(datingProfiles.get(auth.userId)) });
+    return;
+  }
+  if (req.method === 'DELETE') {
+    if (!sameOrigin(req)) throw new HttpError(403, 'Cross-origin request refused.', 'bad_origin');
+    enforceRate(`dating-profile-delete:${auth.tokenHash}`, 20, 60 * 1000);
+    await removeDatingProfile(auth.userId);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  requireJsonPost(req);
+  enforceRate(`dating-profile-save:${auth.tokenHash}`, 60, 60 * 1000);
+  const body = await readJsonBody(req, 600_000);
+  const name = cleanDatingText(body.name, 40);
+  if (!name) throw new HttpError(400, 'Enter your name or nickname.', 'bad_dating');
+  const age = Number(body.age);
+  if (!Number.isInteger(age) || age < DATING_MIN_AGE || age > DATING_MAX_AGE) {
+    throw new HttpError(400, `Enter your age from ${DATING_MIN_AGE} to ${DATING_MAX_AGE}.`, 'bad_dating');
+  }
+  const gender = typeof body.gender === 'string' && DATING_GENDERS.has(body.gender) ? body.gender : null;
+  if (!gender) throw new HttpError(400, 'Choose who you are.', 'bad_dating');
+  const lookingFor = typeof body.lookingFor === 'string' && DATING_LOOKING.has(body.lookingFor) ? body.lookingFor : null;
+  if (!lookingFor) throw new HttpError(400, 'Choose who you want to meet.', 'bad_dating');
+  const bio = cleanDatingText(body.bio, 300);
+  const photo = typeof body.photo === 'string' ? body.photo : '';
+  if (photo !== '' && (!DATING_PHOTO_RE.test(photo) || photo.length > MAX_DATING_PHOTO_CHARS)) {
+    throw new HttpError(400, 'Use a small PNG, JPEG, or WebP photo.', 'bad_dating');
+  }
+  const profile = { id: auth.userId, name, age, gender, lookingFor, bio, photo, updatedAt: Date.now() };
+  await saveDatingProfile(profile);
+  sendJson(res, 200, { profile: datingProfilePayload(profile) });
+}
+
+async function handleDatingCandidates(req, res, auth) {
+  requireMethod(req, 'GET');
+  enforceRate(`dating-candidates:${auth.tokenHash}`, 120, 60 * 1000);
+  const me = datingProfiles.get(auth.userId);
+  if (!me) {
+    sendJson(res, 200, { profiles: [], matches: [] });
+    return;
+  }
+  const profiles = [];
+  for (const profile of datingProfiles.values()) {
+    if (profile.id === auth.userId) continue;
+    if (!stmts.byId.get(profile.id)) continue;
+    if (datingSwipes.has(`${auth.userId}>${profile.id}`)) continue;
+    const payload = datingProfilePayload(profile);
+    if (payload) profiles.push(payload);
+  }
+  for (let i = profiles.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    [profiles[i], profiles[j]] = [profiles[j], profiles[i]];
+  }
+  sendJson(res, 200, { profiles: profiles.slice(0, 30), matches: datingMatchesFor(auth.userId) });
+}
+
+async function handleDatingSwipe(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`dating-swipe:${auth.tokenHash}`, 600, 60 * 1000);
+  const body = await readJsonBody(req);
+  const targetId = typeof body.targetId === 'string' && UUID_RE.test(body.targetId) ? body.targetId : null;
+  if (!targetId || targetId === auth.userId) throw new HttpError(400, 'Choose a profile first.', 'bad_dating');
+  const liked = body.liked === true;
+  const me = datingProfiles.get(auth.userId);
+  if (!me) throw new HttpError(400, 'Create your dating profile first.', 'no_dating_profile');
+  const target = datingProfiles.get(targetId);
+  if (!target || !stmts.byId.get(targetId)) throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  const swipe = { from: auth.userId, to: targetId, liked, createdAt: Date.now() };
+  await saveDatingSwipe(swipe);
+  const back = datingSwipes.get(`${targetId}>${auth.userId}`);
+  let match = null;
+  if (liked && back && back.liked) {
+    match = {
+      id: target.id,
+      username: usernameFromRow(stmts.byId.get(targetId)),
+      name: target.name,
+      photo: target.photo,
+      matchedAt: Math.max(swipe.createdAt, back.createdAt),
+    };
+  }
+  sendJson(res, 200, { matched: Boolean(match), match });
+}
+
+async function handleDatingUnmatch(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`dating-unmatch:${auth.tokenHash}`, 120, 60 * 1000);
+  const body = await readJsonBody(req);
+  const targetId = typeof body.targetId === 'string' && UUID_RE.test(body.targetId) ? body.targetId : null;
+  if (!targetId) throw new HttpError(400, 'Choose a match first.', 'bad_dating');
+  await removeDatingSwipe(auth.userId, targetId);
+  await removeDatingSwipe(targetId, auth.userId);
+  sendJson(res, 200, { ok: true });
+}
+
 // ---------- Groups (admin-only posting) ----------
 
 function cleanGroupName(value) {
@@ -1712,6 +2006,7 @@ const STATIC_FILES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/dating.html', ['dating.html', 'text/html; charset=utf-8']],
+  ['/dating.js', ['dating.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/glass.css', ['glass.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -1799,6 +2094,22 @@ async function handleRequest(req, res) {
   const groupMembersMatch = /^\/api\/groups\/([0-9a-f-]{36})\/members$/i.exec(pathname);
   if (groupMembersMatch) {
     await handleAddGroupMembers(req, res, requireAuth(req), groupMembersMatch[1]);
+    return;
+  }
+  if (pathname === '/api/dating/profile') {
+    await handleDatingProfile(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/candidates') {
+    await handleDatingCandidates(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/swipe') {
+    await handleDatingSwipe(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/unmatch') {
+    await handleDatingUnmatch(req, res, requireAuth(req));
     return;
   }
   if (pathname === '/api/profile') {

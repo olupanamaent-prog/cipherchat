@@ -856,6 +856,123 @@ test('Cipher server security and relay behaviour', async (t) => {
     assert.equal(noCall.reason, 'no_call');
   });
 
+  await t.test('dating profiles, swipes, matches, unmatch, and profile delete', async () => {
+    const danaIdentity = await generateIdentity();
+    const danaReg = await api('/api/register', {
+      method: 'POST',
+      body: {
+        username: 'Dana_Dating',
+        email: 'dana@mailinator.com',
+        password: 'dana-long-passphrase-55!',
+        publicBundle: danaIdentity.publicBundle,
+      },
+    });
+    assert.equal(danaReg.status, 201);
+    const dana = { token: danaReg.data.token, id: danaReg.data.user.id };
+    const evanIdentity = await generateIdentity();
+    const evanReg = await api('/api/register', {
+      method: 'POST',
+      body: {
+        username: 'Evan_Dating',
+        email: 'evan@mailinator.com',
+        password: 'evan-long-passphrase-66!',
+        publicBundle: evanIdentity.publicBundle,
+      },
+    });
+    assert.equal(evanReg.status, 201);
+    const evan = { token: evanReg.data.token, id: evanReg.data.user.id };
+
+    const noAuth = await api('/api/dating/profile');
+    assert.equal(noAuth.status, 401);
+
+    const badAge = await api('/api/dating/profile', {
+      method: 'POST',
+      token: dana.token,
+      body: { name: 'Dana', age: 17, gender: 'woman', lookingFor: 'men', bio: '' },
+    });
+    assert.equal(badAge.status, 400);
+    const badPhoto = await api('/api/dating/profile', {
+      method: 'POST',
+      token: dana.token,
+      body: { name: 'Dana', age: 29, gender: 'woman', lookingFor: 'men', bio: '', photo: 'data:text/html;base64,PHNjcmlwdD4=' },
+    });
+    assert.equal(badPhoto.status, 400);
+
+    const danaProfile = await api('/api/dating/profile', {
+      method: 'POST',
+      token: dana.token,
+      body: {
+        name: 'Dana',
+        age: 29,
+        gender: 'woman',
+        lookingFor: 'men',
+        bio: 'Likes hiking',
+        photo: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+    });
+    assert.equal(danaProfile.status, 200);
+    assert.equal(danaProfile.data.profile.username, 'Dana_Dating');
+    assert.equal(danaProfile.data.profile.age, 29);
+    assert.equal(danaProfile.data.profile.photo, 'data:image/png;base64,iVBORw0KGgo=');
+
+    const evanProfile = await api('/api/dating/profile', {
+      method: 'POST',
+      token: evan.token,
+      body: { name: 'Evan', age: 31, gender: 'man', lookingFor: 'women', bio: 'Likes coffee' },
+    });
+    assert.equal(evanProfile.status, 200);
+
+    const danaCandidates = await api('/api/dating/candidates', { token: dana.token });
+    assert.equal(danaCandidates.status, 200);
+    const danaIds = danaCandidates.data.profiles.map((person) => person.id);
+    assert.ok(danaIds.includes(evan.id));
+    assert.ok(!danaIds.includes(dana.id));
+    assert.deepEqual(danaCandidates.data.matches, []);
+
+    const like1 = await api('/api/dating/swipe', {
+      method: 'POST',
+      token: dana.token,
+      body: { targetId: evan.id, liked: true },
+    });
+    assert.equal(like1.status, 200);
+    assert.equal(like1.data.matched, false);
+
+    const danaAfter = await api('/api/dating/candidates', { token: dana.token });
+    assert.equal(danaAfter.data.profiles.some((person) => person.id === evan.id), false);
+    const evanCandidates = await api('/api/dating/candidates', { token: evan.token });
+    assert.ok(evanCandidates.data.profiles.some((person) => person.id === dana.id));
+
+    const like2 = await api('/api/dating/swipe', {
+      method: 'POST',
+      token: evan.token,
+      body: { targetId: dana.id, liked: true },
+    });
+    assert.equal(like2.status, 200);
+    assert.equal(like2.data.matched, true);
+    assert.equal(like2.data.match.username, 'Dana_Dating');
+
+    const danaMatches = await api('/api/dating/candidates', { token: dana.token });
+    assert.ok(danaMatches.data.matches.some((match) => match.id === evan.id && match.username === 'Evan_Dating'));
+
+    const unmatch = await api('/api/dating/unmatch', {
+      method: 'POST',
+      token: dana.token,
+      body: { targetId: evan.id },
+    });
+    assert.equal(unmatch.status, 200);
+    const danaAfterUnmatch = await api('/api/dating/candidates', { token: dana.token });
+    assert.equal(danaAfterUnmatch.data.matches.length, 0);
+    const evanAfterUnmatch = await api('/api/dating/candidates', { token: evan.token });
+    assert.equal(evanAfterUnmatch.data.matches.length, 0);
+
+    const removed = await api('/api/dating/profile', { method: 'DELETE', token: dana.token });
+    assert.equal(removed.status, 200);
+    const gone = await api('/api/dating/profile', { token: dana.token });
+    assert.equal(gone.data.profile, null);
+    const evanAfterDelete = await api('/api/dating/candidates', { token: evan.token });
+    assert.equal(evanAfterDelete.data.profiles.some((person) => person.id === dana.id), false);
+  });
+
   await t.test('wipe cookie erases the account, sessions, sockets, and queued data', async () => {
     // Queue a message for Bob, then wipe him before he reads it.
     bobWs.close();

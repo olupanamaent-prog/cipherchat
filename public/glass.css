@@ -978,3 +978,436 @@ body {
     padding: 22px 18px;
   }
 }
+
+.dating-shell {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  justify-content: center;
+}
+
+.dating-loading {
+  margin: 40px 0;
+  color: #c4d9ea;
+  font-size: 14px;
+}
+
+.dating-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.dating-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dating-field label {
+  color: #dcebfa;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dating-field input,
+.dating-field select,
+.dating-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 20, 32, 0.6);
+  color: #eef6ff;
+  font: inherit;
+  font-size: 14px;
+}
+
+.dating-field textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.dating-field input:focus,
+.dating-field select:focus,
+.dating-field textarea:focus {
+  outline: 2px solid rgba(255, 183, 209, 0.6);
+  outline-offset: 1px;
+}
+
+.dating-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.dating-hint {
+  margin: 0;
+  color: #9fbcd4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dating-flash {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dating-flash.info {
+  background: rgba(80, 180, 255, 0.12);
+  border: 1px solid rgba(80, 180, 255, 0.3);
+  color: #cfe8ff;
+}
+
+.dating-flash.error {
+  background: rgba(255, 110, 120, 0.14);
+  border: 1px solid rgba(255, 110, 120, 0.4);
+  color: #ffd4d8;
+}
+
+.dating-flash.hidden {
+  display: none;
+}
+
+.dating-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dating-wide-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dating-note {
+  margin: 14px 0 0;
+  color: #9fbcd4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dating-switch {
+  margin: 12px 0 0;
+  color: #b9d2e6;
+  font-size: 13px;
+}
+
+.dating-switch a {
+  color: #ffb7d1;
+}
+
+.dating-remove-profile {
+  margin-top: 14px;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dating-photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.dating-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dating-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dating-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffd2e2;
+}
+
+.dating-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dating-avatar .icon {
+  width: 36px;
+  height: 36px;
+}
+
+.dating-avatar-edit {
+  width: 92px;
+  height: 92px;
+}
+
+.dating-avatar-photo {
+  width: 100%;
+  height: 240px;
+  border-radius: 16px;
+}
+
+.dating-avatar-small {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+}
+
+.dating-initial {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.dating-avatar-small .dating-initial {
+  font-size: 18px;
+}
+
+.dating-browse {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.dating-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(18, 36, 52, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+}
+
+.dating-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffd2e2;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.dating-brand .icon {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.dating-top-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dating-who {
+  color: #a9c6dd;
+  font-size: 12px;
+  margin-right: 4px;
+}
+
+.dating-section {
+  padding: 16px;
+  border-radius: 20px;
+  background: rgba(18, 36, 52, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.dating-section h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a9c6dd;
+}
+
+.dating-person {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dating-person-info h3 {
+  margin: 0 0 2px;
+  font-size: 22px;
+  color: #ffffff;
+}
+
+.dating-username {
+  margin: 0;
+  color: #ffb7d1;
+  font-size: 13px;
+}
+
+.dating-bio {
+  margin: 10px 0 6px;
+  color: #dcebfa;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dating-meta {
+  margin: 0;
+  color: #9fbcd4;
+  font-size: 12px;
+}
+
+.dating-actions-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.dating-action {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.dating-action.like {
+  background: linear-gradient(135deg, #ff7fb0, #ff9cc6);
+  border-color: transparent;
+  color: #2a0d19;
+  font-weight: 700;
+}
+
+.dating-action.pass {
+  color: #dcebfa;
+}
+
+.dating-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 22px 16px;
+  text-align: center;
+  border-radius: 16px;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  color: #dcebfa;
+}
+
+.dating-match-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(255, 183, 209, 0.14);
+  border: 1px solid rgba(255, 183, 209, 0.4);
+}
+
+.dating-match-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 180px;
+  color: #ffe3ee;
+  font-size: 13px;
+}
+
+.dating-match-text strong {
+  font-size: 15px;
+  color: #ffffff;
+}
+
+.dating-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: #ffe3ee;
+  cursor: pointer;
+}
+
+.dating-banner-close .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dating-chat-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.dating-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dating-match-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(8, 20, 32, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.dating-match-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 120px;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.dating-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 4px 12px;
+}
+
+@media (max-width: 520px) {
+  .dating-row {
+    grid-template-columns: 1fr;
+  }
+
+  .dating-avatar-photo {
+    height: 200px;
+  }
+}

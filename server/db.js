@@ -53,6 +53,24 @@ CREATE TABLE IF NOT EXISTS cipher_pending (
   PRIMARY KEY (recipient_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS cipher_pending_from_idx ON cipher_pending (from_id);
+CREATE TABLE IF NOT EXISTS cipher_dating_profiles (
+  user_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  age INTEGER NOT NULL,
+  gender TEXT NOT NULL,
+  looking_for TEXT NOT NULL,
+  bio TEXT NOT NULL,
+  photo TEXT NOT NULL DEFAULT '',
+  updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cipher_dating_swipes (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  liked INTEGER NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+);
+CREATE INDEX IF NOT EXISTS cipher_dating_swipes_to_idx ON cipher_dating_swipes (to_id);
 `;
 
 // Remote databases must use TLS. Local test databases may disable it.
@@ -163,8 +181,56 @@ export async function connectRemoteStore(connectionString) {
       );
     },
 
+    async loadDatingProfiles() {
+      const { rows } = await q(
+        'SELECT user_id, name, age, gender, looking_for, bio, photo, updated_at FROM cipher_dating_profiles',
+      );
+      return rows;
+    },
+
+    async saveDatingProfile(profile) {
+      await q(
+        `INSERT INTO cipher_dating_profiles (user_id, name, age, gender, looking_for, bio, photo, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (user_id) DO UPDATE SET
+           name = EXCLUDED.name,
+           age = EXCLUDED.age,
+           gender = EXCLUDED.gender,
+           looking_for = EXCLUDED.looking_for,
+           bio = EXCLUDED.bio,
+           photo = EXCLUDED.photo,
+           updated_at = EXCLUDED.updated_at`,
+        [profile.id, profile.name, profile.age, profile.gender, profile.lookingFor, profile.bio, profile.photo, profile.updatedAt],
+      );
+    },
+
+    async deleteDatingProfile(userId) {
+      await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
+      await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);
+    },
+
+    async loadDatingSwipes() {
+      const { rows } = await q('SELECT from_id, to_id, liked, created_at FROM cipher_dating_swipes');
+      return rows;
+    },
+
+    async saveDatingSwipe(swipe) {
+      await q(
+        `INSERT INTO cipher_dating_swipes (from_id, to_id, liked, created_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (from_id, to_id) DO UPDATE SET liked = EXCLUDED.liked, created_at = EXCLUDED.created_at`,
+        [swipe.from, swipe.to, swipe.liked ? 1 : 0, swipe.createdAt],
+      );
+    },
+
+    async deleteDatingSwipe(fromId, toId) {
+      await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 AND to_id = $2', [fromId, toId]);
+    },
+
     // Removes the account and every waiting message linked to it.
     async deleteAccount(userId) {
+      await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
+      await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);
       await q('DELETE FROM cipher_pending WHERE recipient_id = $1 OR from_id = $1', [userId]);
       await q('DELETE FROM cipher_accounts WHERE id = $1', [userId]);
     },

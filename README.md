@@ -406,10 +406,17 @@ limits are real:
   Cipher has no push server, so notifications work only while Cipher is open
   in a tab or installed app and the vault is unlocked. The message text appears
   in the notification. Delivered messages are decrypted in this browser only.
-- **Cipher Dating link:** The login page has a Cipher Dating link that opens
-  `/dating.html`. It is only a short guide that points to Cipher signup. Cipher
-  has no dating profiles, swipes, or matchmaking. Change the link or page if you
-  want it to point to a separate dating site.
+- **Cipher Dating:** The login page has a Cipher Dating link that opens
+  `/dating.html`. Sign in with your Cipher email and password in that tab. You
+  can create a dating profile (name, age 18+, gender, who you want to meet, a
+  short bio, and an optional photo), see other dating profiles, and select Like
+  or Pass. When two people both select Like, they match and get a **Chat in
+  Cipher** link. The link opens Cipher and prepares an add-contact request for
+  that username, so the chat itself stays end-to-end encrypted. Dating profiles,
+  likes, and matches are stored on the server in plain text; they are not
+  end-to-end encrypted. The server does not check age or identity, and there is
+  no report button. Remove your dating profile and matches from the edit
+  screen. Erasing your Cipher account also removes them.
 - **Not included yet:** one-way channels, communities, broadcast lists, event
   invites, live location sharing,
   disappearing-message timers other than 1 hour, two-step verification,

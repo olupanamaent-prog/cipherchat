@@ -85,6 +85,7 @@ const state = {
   replyDraft: null,
   editing: null,
   pendingCallLink: null,
+  pendingChatInvite: null,
   friendStatusMedia: new Map(),
   ownStatusMedia: null,
   composerFile: null,
@@ -1383,7 +1384,14 @@ async function enterApp({ fresh = false } = {}) {
   connectWs();
   if (fresh) {
     setTimeout(() => {
-      if (state.screen === 'app' && state.vault) openAddContactModal();
+      if (state.screen !== 'app' || !state.vault) return;
+      // A dating chat link asks to add a contact. Let that request win this slot.
+      if (state.pendingChatInvite) {
+        maybeOpenPendingChatInvite();
+        return;
+      }
+      if (dom.modalRoot.firstChild) return;
+      openAddContactModal();
     }, 260);
   }
 }
@@ -3285,9 +3293,30 @@ function captureCallLinkFromUrl() {
       url.searchParams.delete('call');
       history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
     }
+    const add = url.searchParams.get('add');
+    if (add && add.length <= 64) {
+      state.pendingChatInvite = add;
+      url.searchParams.delete('add');
+      history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
   } catch {
     /* ignore */
   }
+}
+
+function maybeOpenPendingChatInvite() {
+  if (!state.pendingChatInvite) return;
+  if (state.screen !== 'app' || !state.vault || !state.wsReady) return;
+  const invite = state.pendingChatInvite;
+  state.pendingChatInvite = null;
+  const handle = invite.replace(/^@+/, '').trim().toLowerCase();
+  if (!handle) return;
+  const existing = state.vault.contacts.find((contact) => (contact.username || '').trim().toLowerCase() === handle);
+  if (existing) {
+    openChat(existing.id);
+    return;
+  }
+  openAddContactModal(invite.startsWith('@') ? invite : `@${invite}`);
 }
 
 function maybeJoinPendingCallLink() {
@@ -4438,7 +4467,7 @@ function watchContacts() {
   sendWs({ type: 'watch', ids });
 }
 
-function openAddContactModal() {
+function openAddContactModal(prefill = '') {
   if (!state.vault) return;
   const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
   const queryField = modalField({
@@ -4450,6 +4479,7 @@ function openAddContactModal() {
     maxLength: 254,
     hint: 'They must already use Cipher. Enter their email, or their @username.',
   });
+  if (typeof prefill === 'string' && prefill) queryField.input.value = prefill;
   const nameField = modalField({
     id: 'contact-name-input',
     label: 'Name (optional)',
@@ -5798,6 +5828,7 @@ function handleWsReady() {
   sendReadReceiptsForActiveChat();
   resendUndelivered();
   maybeJoinPendingCallLink();
+  maybeOpenPendingChatInvite();
   if (reconnected) toast('Connected again. End-to-end encryption is active.', 'success', 2600);
 }
 
