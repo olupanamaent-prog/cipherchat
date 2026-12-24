@@ -822,3 +822,159 @@ body {
 .profile-form .status-media-preview {
   min-height: 20px;
 }
+
+/* ---------- Notifications, dating link, dating page ---------- */
+
+.auth-dating-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: #ffb7d1;
+  text-decoration: none;
+}
+
+.auth-dating-link .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.auth-dating-link:hover {
+  text-decoration: underline;
+}
+
+.dating-body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 12% 8%, rgba(255, 120, 170, 0.2), transparent 42%),
+    radial-gradient(circle at 88% 90%, rgba(80, 180, 255, 0.16), transparent 45%),
+    linear-gradient(160deg, #0a1622 0%, #0d1f2e 52%, #071018 100%);
+  color: #e9f3ff;
+}
+
+.dating-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 28px 16px;
+  box-sizing: border-box;
+}
+
+.dating-card {
+  width: 100%;
+  max-width: 560px;
+  padding: 28px 26px;
+  border-radius: 24px;
+  background: rgba(18, 36, 52, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(18px);
+}
+
+.dating-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a9c6dd;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.dating-back .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.dating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 183, 209, 0.14);
+  border: 1px solid rgba(255, 183, 209, 0.35);
+  color: #ffc7dc;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dating-badge .icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.dating-card h1 {
+  margin: 14px 0 10px;
+  font-size: clamp(28px, 5vw, 40px);
+  line-height: 1.12;
+}
+
+.dating-lead {
+  margin: 0 0 18px;
+  color: #c4d9ea;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.dating-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding-left: 20px;
+}
+
+.dating-steps li {
+  color: #c4d9ea;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dating-steps strong {
+  display: block;
+  color: #f1f8ff;
+}
+
+.dating-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+  color: #a9c6dd;
+  font-size: 12px;
+}
+
+.dating-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dating-facts .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dating-honest {
+  margin: 0 0 18px;
+}
+
+.dating-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.dating-actions .btn {
+  text-decoration: none;
+}
+
+@media (max-width: 520px) {
+  .dating-card {
+    padding: 22px 18px;
+  }
+}

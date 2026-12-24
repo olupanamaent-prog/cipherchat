@@ -400,6 +400,16 @@ limits are real:
   (`OLLAMA_ORIGINS`).
   Photo touch-up filters (enhance, black and white, warm) run on your device
   with no AI service.
+- **New message notifications (opt-in):** Settings → New message notifications
+  asks the browser for permission. When on, a new message shows a browser
+  notification if you are not looking at that chat. A click opens the chat.
+  Cipher has no push server, so notifications work only while Cipher is open
+  in a tab or installed app and the vault is unlocked. The message text appears
+  in the notification. Delivered messages are decrypted in this browser only.
+- **Cipher Dating link:** The login page has a Cipher Dating link that opens
+  `/dating.html`. It is only a short guide that points to Cipher signup. Cipher
+  has no dating profiles, swipes, or matchmaking. Change the link or page if you
+  want it to point to a separate dating site.
 - **Not included yet:** one-way channels, communities, broadcast lists, event
   invites, live location sharing,
   disappearing-message timers other than 1 hour, two-step verification,

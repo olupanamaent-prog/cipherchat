@@ -1,10 +1,11 @@
 // Cipher app-shell service worker.
 // Static files are network-first with an offline cache fallback.
 // API requests, WebSocket upgrade requests, and anything cross-origin are never cached.
-const CACHE_NAME = 'cipher-shell-v2';
+const CACHE_NAME = 'cipher-shell-v3';
 const SHELL = [
   '/',
   '/index.html',
+  '/dating.html',
   '/styles.css',
   '/glass.css',
   '/app.js',
@@ -72,5 +73,29 @@ self.addEventListener('fetch', (event) => {
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         });
       }),
+  );
+});
+
+// A click on a message notification focuses Cipher and opens that chat.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const chatId = event.notification.data && event.notification.data.chatId;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) {
+        if (new URL(client.url).origin !== self.location.origin) continue;
+        if (chatId) client.postMessage({ type: 'open-chat', chatId });
+        if ('focus' in client) {
+          try {
+            await client.focus();
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      await self.clients.openWindow('/');
+    })(),
   );
 });

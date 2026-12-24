@@ -48,6 +48,7 @@ const PROXY_RULES_KEY = 'cipher.proxy.rules.v1';
 const ANY_FILES_KEY = 'cipher.files.any.v1';
 const TURN_KEY = 'cipher.turn.v1';
 const AI_KEY = 'cipher.ai.v1';
+const NOTIFY_KEY = 'cipher.notify.v1';
 const LOCAL_AI_PRESET = { url: 'http://localhost:11434/v1', model: 'qwen3.5:9b-uncensored', key: 'ollama' };
 const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
 const GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -288,6 +289,82 @@ function storageRemove(key) {
     localStorage.removeItem(key);
   } catch {
     /* ignore */
+  }
+}
+
+// ---------- New message notifications ----------
+
+function notificationsEnabled() {
+  return storageGet(NOTIFY_KEY) === '1' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+}
+
+async function requestMessageNotifications() {
+  if (typeof Notification === 'undefined' || !globalThis.isSecureContext) {
+    toast('This browser cannot show notifications here. Use HTTPS or localhost.', 'warn', 4200);
+    return;
+  }
+  let permission = Notification.permission;
+  if (permission === 'default') {
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      permission = Notification.permission;
+    }
+  }
+  if (permission === 'granted') {
+    storageSet(NOTIFY_KEY, '1');
+    toast('Message notifications are on. You get them when Cipher is open and the vault is unlocked.', 'success', 4200);
+  } else {
+    storageRemove(NOTIFY_KEY);
+    toast('Notifications are blocked. Allow them for this site in your browser settings, then enable again.', 'warn', 5000);
+  }
+}
+
+function messageNotificationPreview(message) {
+  if (message.kind === 'file') {
+    if (message.viewOnce) return 'View-once photo or note';
+    if (message.file?.voice) return 'Voice note';
+    const mime = String(message.file?.mime || '');
+    const kind = mime.startsWith('image/') ? 'Photo' : mime.startsWith('video/') ? 'Video' : mime.startsWith('audio/') ? 'Audio' : 'File';
+    const caption = String(message.caption || '').replace(/\s+/g, ' ').trim();
+    return caption ? `${kind}: ${caption.slice(0, 100)}` : kind;
+  }
+  const text = String(message.text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return 'New message';
+  return text.length > 120 ? `${text.slice(0, 117)}...` : text;
+}
+
+async function showMessageNotification(chat, message, senderName) {
+  if (!notificationsEnabled()) return;
+  const title = chat.group ? `${chat.name} \u2014 ${senderName || 'Member'}` : chat.name || senderName || 'Cipher';
+  const options = {
+    body: messageNotificationPreview(message),
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: `cipher-chat-${chat.id}`,
+    renotify: true,
+    data: { chatId: chat.id },
+  };
+  try {
+    if (navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, options);
+        return;
+      }
+    }
+  } catch {
+    /* fall back to the window Notification */
+  }
+  try {
+    const note = new Notification(title, options);
+    note.onclick = () => {
+      window.focus();
+      note.close();
+      if (state.screen === 'app' && getChatInfo(chat.id)) openChat(chat.id);
+    };
+  } catch {
+    /* the browser refused to show it */
   }
 }
 
@@ -5491,6 +5568,47 @@ function openSettingsModal() {
     aiKeyInput.value = '';
     toast('AI tools are off.', 'info');
   });
+  const notifyStatus = el('p', { class: 'field-hint' });
+  const enableNotifyBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('bell'), el('span', { text: 'Enable notifications' }));
+  const disableNotifyBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('trash'), el('span', { text: 'Turn off in Cipher' }));
+  const paintNotify = () => {
+    const supported = typeof Notification !== 'undefined';
+    const permission = supported ? Notification.permission : 'unsupported';
+    const enabled = notificationsEnabled();
+    notifyStatus.textContent = !supported
+      ? 'This browser does not support notifications.'
+      : permission === 'denied'
+        ? 'Notifications are blocked in this browser. Allow them for this site in the browser settings, then enable again.'
+        : enabled
+          ? 'On. New messages show a browser notification when you are not looking at that chat.'
+          : permission === 'granted'
+            ? 'The browser allows notifications, but Cipher notifications are off.'
+            : 'Off. Select Enable notifications to turn them on.';
+    enableNotifyBtn.disabled = !supported;
+    disableNotifyBtn.classList.toggle('hidden', !enabled);
+  };
+  enableNotifyBtn.addEventListener('click', async () => {
+    await requestMessageNotifications();
+    paintNotify();
+  });
+  disableNotifyBtn.addEventListener('click', () => {
+    storageRemove(NOTIFY_KEY);
+    toast('Message notifications are off in Cipher.', 'info');
+    paintNotify();
+  });
+  paintNotify();
+  const notifySection = el(
+    'div',
+    { class: 'settings-section' },
+    el('div', { class: 'settings-title' }, icon('bell'), el('span', { text: 'New message notifications' })),
+    el('p', {
+      class: 'field-hint',
+      text: 'Cipher has no push server. Notifications work only while Cipher is open in a browser tab or installed app and the vault is unlocked. The message text shows in the notification, so anyone who sees your screen or lock screen can read it.',
+    }),
+    notifyStatus,
+    el('div', { class: 'modal-actions' }, disableNotifyBtn, enableNotifyBtn),
+  );
+
   const aiSection = el(
     'div',
     { class: 'settings-section' },
@@ -5540,7 +5658,7 @@ function openSettingsModal() {
   );
 
   openModal(
-    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, privacySection, aiSection, networkSection, guideSection, security, danger],
+    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, privacySection, notifySection, aiSection, networkSection, guideSection, security, danger],
     'settings',
   );
 }
@@ -5973,6 +6091,12 @@ async function processIncomingEnvelope(envelope) {
   renderChatList();
   if (state.activeChatId === message.chatId) renderChatView(true);
   else if (!group && contact?.request) toast(`New message request from ${contact.name}.`, 'info', 3200);
+
+  if (!(active && document.hasFocus())) {
+    const senderName = sanitizeDisplayName(payload?.senderName) || contact?.name || 'Contact';
+    const notifyChat = group ? { id: group.id, name: group.name, group: true } : { id: message.chatId, name: contact?.name || senderName };
+    void showMessageNotification(notifyChat, message, group ? senderName : notifyChat.name);
+  }
 }
 
 // ---------- Encrypted audio calls (WebRTC DTLS-SRTP, peer-to-peer) ----------
@@ -7642,6 +7766,16 @@ function bindEvents() {
     }
     if (state.emojiOpen) setEmojiOpen(false);
   });
+
+  // Notification clicks from the service worker open the matching chat.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || data.type !== 'open-chat') return;
+      if (state.screen !== 'app' || !state.vault) return;
+      if (getChatInfo(data.chatId)) openChat(data.chatId);
+    });
+  }
 
   // Inactivity auto-lock
   const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
