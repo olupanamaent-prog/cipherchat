@@ -1169,6 +1169,50 @@ test('Cipher server security and relay behaviour', async (t) => {
     assert.equal(bossMatches.data.requests.length, 0);
     const benMatches = await api2('/api/dating/candidates', { token: ben.token });
     assert.ok(benMatches.data.matches.some((match) => match.id === boss.id));
+
+    const cara = await makeUser('Cara_Report', 'cara@mailinator.com', 'cara-long-passphrase-91!');
+    const caraProfile = await api2('/api/dating/profile', {
+      method: 'POST',
+      token: cara.token,
+      body: { name: 'Cara', age: 26, gender: 'woman', lookingFor: 'everyone', bio: 'Reports spam' },
+    });
+    assert.equal(caraProfile.status, 200);
+    const noAuthReport = await api2('/api/dating/report', { method: 'POST', body: { targetId: ben.id } });
+    assert.equal(noAuthReport.status, 401);
+    const selfReport = await api2('/api/dating/report', {
+      method: 'POST',
+      token: cara.token,
+      body: { targetId: cara.id },
+    });
+    assert.equal(selfReport.status, 400);
+    const missingReport = await api2('/api/dating/report', {
+      method: 'POST',
+      token: cara.token,
+      body: { targetId: '11111111-1111-4111-8111-111111111111' },
+    });
+    assert.equal(missingReport.status, 404);
+    const report = await api2('/api/dating/report', {
+      method: 'POST',
+      token: cara.token,
+      body: { targetId: ben.id, reason: 'Spam messages' },
+    });
+    assert.equal(report.status, 200);
+
+    const flaggedList = await api2('/api/dating/admin/profiles', { token: boss.token });
+    const flaggedBen = flaggedList.data.profiles.find((person) => person.id === ben.id);
+    assert.equal(flaggedList.data.profiles[0].id, ben.id);
+    assert.equal(flaggedBen.reports.length, 1);
+    assert.equal(flaggedBen.reports[0].fromUsername, 'Cara_Report');
+    assert.equal(flaggedBen.reports[0].reason, 'Spam messages');
+
+    const clearReports = await api2('/api/dating/admin/review', {
+      method: 'POST',
+      token: boss.token,
+      body: { userId: ben.id, action: 'approve' },
+    });
+    assert.equal(clearReports.status, 200);
+    const afterClear = await api2('/api/dating/admin/profiles', { token: boss.token });
+    assert.equal(afterClear.data.profiles.find((person) => person.id === ben.id).reports.length, 0);
   });
 
   await t.test('wipe cookie erases the account, sessions, sockets, and queued data', async () => {

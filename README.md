@@ -428,6 +428,10 @@ limits are real:
   the dating page when shown), a new chat request or a new match shows a browser
   notification. Notifications need the dating page open in a tab. They do not
   arrive when the page is closed.
+  Every dating profile card and chat request has a **Report** button. A report
+  adds the profile to the Admin review list with the reporter's username. An
+  admin Approve or Reject clears the reports on that profile. Reports are stored
+  on the server in plain text.
   Dating profiles, locations, photos, likes, chat requests, and matches are
   stored on the server in plain text; they are not end-to-end encrypted. The
   server does not check age or identity.

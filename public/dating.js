@@ -25,6 +25,7 @@
     photoChanged: false,
     seenRequestIds: new Set(),
     seenMatchIds: new Set(),
+    reportedIds: new Set(),
     pollTimer: null,
   };
 
@@ -196,6 +197,7 @@
     state.token = '';
     state.seenRequestIds = new Set();
     state.seenMatchIds = new Set();
+    state.reportedIds = new Set();
     sessionStorage.removeItem(TOKEN_KEY);
     state.profile = null;
     state.candidates = [];
@@ -631,7 +633,8 @@
       decline.addEventListener('click', () => {
         void respondRequest(person.id, false);
       });
-      row.append(info, accept, decline);
+      const report = reportButton(person.id, person.name);
+      row.append(info, accept, decline, report);
       list.append(row);
     }
     section.append(list, h('p', 'dating-hint', 'Accept makes a match so you can chat in Cipher. Decline removes the request.'));
@@ -642,7 +645,8 @@
     if (!state.isAdmin) return null;
     const section = h('section', 'dating-section dating-admin');
     const pending = state.adminProfiles.filter((person) => person.status === 'pending').length;
-    section.append(h('h2', null, `Admin review (${pending} waiting)`));
+    const reported = state.adminProfiles.filter((person) => Array.isArray(person.reports) && person.reports.length > 0).length;
+    section.append(h('h2', null, `Admin review (${pending} waiting${reported ? `, ${reported} reported` : ''})`));
     if (!state.adminProfiles.length) {
       section.append(h('p', 'dating-hint', 'No dating profiles yet.'));
       return section;
@@ -660,10 +664,16 @@
       meta.textContent = parts.join(' · ');
       info.append(meta);
       if (person.bio) info.append(h('span', 'dating-hint', person.bio));
+      const reports = Array.isArray(person.reports) ? person.reports : [];
+      for (const report of reports) {
+        const line = h('span', 'dating-report-line');
+        line.textContent = `Reported by @${report.fromUsername}: ${report.reason || 'No reason given.'}`;
+        info.append(line);
+      }
       const approve = h('button', 'btn btn-primary btn-xs');
       approve.type = 'button';
       approve.textContent = 'Approve';
-      approve.disabled = state.busy || person.status === 'approved';
+      approve.disabled = state.busy || (person.status === 'approved' && reports.length === 0);
       approve.addEventListener('click', () => {
         void reviewProfile(person.id, 'approve');
       });
@@ -790,6 +800,43 @@
     if (!document.hidden) void pollDating();
   });
 
+  function reportButton(targetId, targetName) {
+    const reported = state.reportedIds.has(targetId);
+    const btn = h('button', 'btn btn-secondary btn-xs dating-report-btn');
+    btn.type = 'button';
+    btn.append(icon('i-alert'), h('span', null, reported ? 'Reported' : 'Report'));
+    btn.disabled = state.busy || reported;
+    btn.setAttribute('aria-label', `Report ${targetName} to the dating admin`);
+    btn.addEventListener('click', () => {
+      void reportProfile(targetId, targetName);
+    });
+    return btn;
+  }
+
+  async function reportProfile(targetId, targetName) {
+    if (state.busy || state.reportedIds.has(targetId)) return;
+    if (!window.confirm(`Report ${targetName} to the dating admin?`)) return;
+    state.busy = true;
+    state.flash = '';
+    try {
+      await api('/api/dating/report', { method: 'POST', body: { targetId, reason: '' } });
+      state.reportedIds.add(targetId);
+      state.flash = `Reported ${targetName} to the dating admin. Thank you.`;
+      state.busy = false;
+      renderBrowse();
+    } catch (error) {
+      state.busy = false;
+      if (error.status === 401) {
+        state.token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderLogin('Your session ended. Sign in again.');
+        return;
+      }
+      state.flash = error.message || 'Could not send the report.';
+      renderBrowse();
+    }
+  }
+
   async function requestChat(targetId, targetName) {
     if (state.busy) return;
     state.busy = true;
@@ -901,7 +948,7 @@
     shell.append(top);
 
     if (state.flash) {
-      const flash = showFlash(state.flash, /saved|removed|sent|approved|declined/i.test(state.flash) ? 'info' : 'error');
+      const flash = showFlash(state.flash, /saved|removed|sent|approved|declined|reported/i.test(state.flash) ? 'info' : 'error');
       shell.append(flash);
     }
 
@@ -970,6 +1017,7 @@
         actions,
         h('p', 'dating-hint', 'A chat request tells this person you want to talk. If they accept, you match and can chat in Cipher.'),
         requestBtn,
+        reportButton(person.id, person.name),
       );
       discover.append(card);
       if (state.candidates.length > 1) {

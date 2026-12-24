@@ -132,6 +132,14 @@ db.exec(`
     created_at INTEGER NOT NULL,
     PRIMARY KEY (from_id, to_id)
   );
+  CREATE TABLE IF NOT EXISTS dating_reports (
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (from_id, to_id)
+  );
+  CREATE INDEX IF NOT EXISTS dating_reports_to_idx ON dating_reports (to_id);
 `);
 const datingProfileColumns = new Set(db.prepare('PRAGMA table_info(dating_profiles)').all().map((column) => column.name));
 if (!datingProfileColumns.has('location')) db.exec("ALTER TABLE dating_profiles ADD COLUMN location TEXT NOT NULL DEFAULT ''");
@@ -198,10 +206,18 @@ const datingStmts = {
   removeRequest: db.prepare('DELETE FROM dating_requests WHERE from_id = ? AND to_id = ?'),
   removeRequestsFor: db.prepare('DELETE FROM dating_requests WHERE from_id = ? OR to_id = ?'),
   allRequests: db.prepare('SELECT * FROM dating_requests'),
+  upsertReport: db.prepare(
+    `INSERT INTO dating_reports (from_id, to_id, reason, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(from_id, to_id) DO UPDATE SET reason = excluded.reason, created_at = excluded.created_at`,
+  ),
+  removeReportsFor: db.prepare('DELETE FROM dating_reports WHERE from_id = ? OR to_id = ?'),
+  removeReportsForTarget: db.prepare('DELETE FROM dating_reports WHERE to_id = ?'),
+  allReports: db.prepare('SELECT * FROM dating_reports'),
 };
 const datingProfiles = new Map(); // userId -> { id, name, age, gender, lookingFor, bio, photo, location, status, updatedAt }
 const datingSwipes = new Map(); // `${from}>${to}` -> { from, to, liked, createdAt }
 const datingRequests = new Map(); // `${from}>${to}` -> { from, to, createdAt }
+const datingReports = new Map(); // `${from}>${to}` -> { from, to, reason, createdAt }
 const DATING_ADMIN_USERNAMES = new Set(
   String(process.env.ADMIN_USERNAMES || '')
     .split(',')
@@ -308,6 +324,17 @@ if (remoteStore) {
     if (!UUID_RE.test(from) || !UUID_RE.test(to)) continue;
     datingRequests.set(`${from}>${to}`, { from, to, createdAt: Number(row.created_at) || 0 });
   }
+  for (const row of await remoteStore.loadDatingReports()) {
+    const from = String(row.from_id || '');
+    const to = String(row.to_id || '');
+    if (!UUID_RE.test(from) || !UUID_RE.test(to)) continue;
+    datingReports.set(`${from}>${to}`, {
+      from,
+      to,
+      reason: String(row.reason || '').slice(0, 200),
+      createdAt: Number(row.created_at) || 0,
+    });
+  }
 }
 for (const row of datingStmts.allProfiles.all()) {
   datingProfiles.set(row.user_id, {
@@ -335,6 +362,14 @@ for (const row of datingStmts.allRequests.all()) {
   datingRequests.set(`${row.from_id}>${row.to_id}`, {
     from: row.from_id,
     to: row.to_id,
+    createdAt: Number(row.created_at) || 0,
+  });
+}
+for (const row of datingStmts.allReports.all()) {
+  datingReports.set(`${row.from_id}>${row.to_id}`, {
+    from: row.from_id,
+    to: row.to_id,
+    reason: row.reason || '',
     createdAt: Number(row.created_at) || 0,
   });
 }
@@ -1723,6 +1758,9 @@ async function removeDatingProfile(userId) {
   for (const [key, request] of [...datingRequests.entries()]) {
     if (request.from === userId || request.to === userId) datingRequests.delete(key);
   }
+  for (const [key, report] of [...datingReports.entries()]) {
+    if (report.from === userId || report.to === userId) datingReports.delete(key);
+  }
   if (remoteStore) {
     try {
       await remoteStore.deleteDatingProfile(userId);
@@ -1733,6 +1771,7 @@ async function removeDatingProfile(userId) {
   datingStmts.removeProfile.run(userId);
   datingStmts.removeSwipesFor.run(userId, userId);
   datingStmts.removeRequestsFor.run(userId, userId);
+  datingStmts.removeReportsFor.run(userId, userId);
 }
 
 async function saveDatingSwipe(swipe) {
@@ -2006,6 +2045,47 @@ async function handleDatingRequestRespond(req, res, auth) {
   sendJson(res, 200, { ok: true, matched: false, match: null });
 }
 
+async function saveDatingReport(report) {
+  datingReports.set(`${report.from}>${report.to}`, report);
+  if (remoteStore) {
+    try {
+      await remoteStore.saveDatingReport(report);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.upsertReport.run(report.from, report.to, report.reason || '', report.createdAt);
+}
+
+async function removeDatingReportsForTarget(targetId) {
+  for (const [key, report] of [...datingReports.entries()]) {
+    if (report.to === targetId) datingReports.delete(key);
+  }
+  if (remoteStore) {
+    try {
+      await remoteStore.deleteDatingReportsForTarget(targetId);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  datingStmts.removeReportsForTarget.run(targetId);
+}
+
+async function handleDatingReport(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`dating-report:${auth.tokenHash}`, 60, 60 * 1000);
+  const body = await readJsonBody(req);
+  const targetId = typeof body.targetId === 'string' && UUID_RE.test(body.targetId) ? body.targetId : null;
+  const reason = cleanDatingText(body.reason, 200);
+  if (!targetId || targetId === auth.userId) throw new HttpError(400, 'Choose a profile first.', 'bad_dating');
+  const me = datingProfiles.get(auth.userId);
+  if (!me) throw new HttpError(400, 'Create your dating profile first.', 'no_dating_profile');
+  const target = datingProfiles.get(targetId);
+  if (!target || !stmts.byId.get(targetId)) throw new HttpError(404, 'This profile is no longer available.', 'not_found');
+  await saveDatingReport({ from: auth.userId, to: targetId, reason, createdAt: Date.now() });
+  sendJson(res, 200, { ok: true });
+}
+
 async function handleDatingAdminProfiles(req, res, auth) {
   requireMethod(req, 'GET');
   if (!isDatingAdmin(auth.userId)) throw new HttpError(403, 'Only dating admins can review profiles.', 'forbidden');
@@ -2013,9 +2093,28 @@ async function handleDatingAdminProfiles(req, res, auth) {
   const profiles = [];
   for (const profile of datingProfiles.values()) {
     const payload = datingProfilePayload(profile);
-    if (payload) profiles.push(payload);
+    if (!payload) continue;
+    const reports = [];
+    for (const report of datingReports.values()) {
+      if (report.to !== profile.id) continue;
+      const account = stmts.byId.get(report.from);
+      reports.push({
+        fromUsername: account ? usernameFromRow(account) : 'deleted user',
+        reason: report.reason || '',
+        createdAt: report.createdAt,
+      });
+    }
+    reports.sort((a, b) => b.createdAt - a.createdAt);
+    payload.reports = reports;
+    profiles.push(payload);
   }
-  profiles.sort((a, b) => b.updatedAt - a.updatedAt);
+  profiles.sort((a, b) => {
+    if (a.reports.length !== b.reports.length) return b.reports.length - a.reports.length;
+    const ap = a.status === 'pending' ? 1 : 0;
+    const bp = b.status === 'pending' ? 1 : 0;
+    if (ap !== bp) return bp - ap;
+    return b.updatedAt - a.updatedAt;
+  });
   sendJson(res, 200, { profiles, reviewEnabled: DATING_REVIEW_ENABLED });
 }
 
@@ -2031,6 +2130,8 @@ async function handleDatingAdminReview(req, res, auth) {
   if (!profile) throw new HttpError(404, 'This profile is no longer there.', 'not_found');
   profile.status = action === 'approve' ? 'approved' : 'rejected';
   await saveDatingProfile(profile);
+  // An admin decision also clears the reports on this profile.
+  await removeDatingReportsForTarget(userId);
   sendJson(res, 200, { profile: datingProfilePayload(profile) });
 }
 
@@ -2347,6 +2448,10 @@ async function handleRequest(req, res) {
   }
   if (pathname === '/api/dating/request/respond') {
     await handleDatingRequestRespond(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/dating/report') {
+    await handleDatingReport(req, res, requireAuth(req));
     return;
   }
   if (pathname === '/api/dating/admin/profiles') {

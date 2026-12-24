@@ -74,6 +74,14 @@ CREATE TABLE IF NOT EXISTS cipher_dating_requests (
   PRIMARY KEY (from_id, to_id)
 );
 CREATE INDEX IF NOT EXISTS cipher_dating_requests_to_idx ON cipher_dating_requests (to_id);
+CREATE TABLE IF NOT EXISTS cipher_dating_reports (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+);
+CREATE INDEX IF NOT EXISTS cipher_dating_reports_to_idx ON cipher_dating_reports (to_id);
 CREATE TABLE IF NOT EXISTS cipher_dating_swipes (
   from_id TEXT NOT NULL,
   to_id TEXT NOT NULL,
@@ -229,6 +237,7 @@ export async function connectRemoteStore(connectionString) {
     },
 
     async deleteDatingProfile(userId) {
+      await q('DELETE FROM cipher_dating_reports WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);
@@ -269,8 +278,26 @@ export async function connectRemoteStore(connectionString) {
       await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 AND to_id = $2', [fromId, toId]);
     },
 
+    async loadDatingReports() {
+      const { rows } = await q('SELECT from_id, to_id, reason, created_at FROM cipher_dating_reports');
+      return rows;
+    },
+
+    async saveDatingReport(report) {
+      await q(
+        `INSERT INTO cipher_dating_reports (from_id, to_id, reason, created_at) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (from_id, to_id) DO UPDATE SET reason = EXCLUDED.reason, created_at = EXCLUDED.created_at`,
+        [report.from, report.to, report.reason || '', report.createdAt],
+      );
+    },
+
+    async deleteDatingReportsForTarget(targetId) {
+      await q('DELETE FROM cipher_dating_reports WHERE to_id = $1', [targetId]);
+    },
+
     // Removes the account and every waiting message linked to it.
     async deleteAccount(userId) {
+      await q('DELETE FROM cipher_dating_reports WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_requests WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_swipes WHERE from_id = $1 OR to_id = $1', [userId]);
       await q('DELETE FROM cipher_dating_profiles WHERE user_id = $1', [userId]);

@@ -1436,3 +1436,7 @@ body {
 @media (max-width: 640px) {
   .notify-prompt { margin: 6px 8px; }
 }
+
+.dating-report-btn { gap: 6px; display: inline-flex; align-items: center; }
+.dating-person .dating-report-btn { margin-top: 8px; align-self: center; }
+.dating-report-line { color: #ffc7dc; font-size: 12px; line-height: 1.3; }
