@@ -1440,3 +1440,41 @@ body {
 .dating-report-btn { gap: 6px; display: inline-flex; align-items: center; }
 .dating-person .dating-report-btn { margin-top: 8px; align-self: center; }
 .dating-report-line { color: #ffc7dc; font-size: 12px; line-height: 1.3; }
+
+/* Partial privacy shield. Hides the page on tab hide or window blur. */
+.privacy-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #06121e;
+  color: #e8eef8;
+  text-align: center;
+}
+.privacy-shield[hidden] { display: none; }
+.privacy-shield-card {
+  max-width: 460px;
+  padding: 26px 24px;
+  border-radius: 18px;
+  background: rgba(18, 36, 52, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.privacy-shield-badge {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fcd34d;
+  font-size: 12px;
+}
+.privacy-shield-card h2 { margin: 0 0 8px; font-size: 22px; color: #ffffff; }
+.privacy-shield-card p { margin: 0 0 8px; font-size: 14px; line-height: 1.45; color: #cfe1f1; }
+.privacy-shield-limit { color: #ffc7dc !important; }
+@media print {
+  html body { display: none !important; }
+}

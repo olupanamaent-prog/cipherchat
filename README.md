@@ -138,6 +138,25 @@ The APK is signed with a debug key and is for sideloading and testing, not the
 Play Store. To connect the app to other people, host the Cipher server on
 HTTPS and enter its URL in the app.
 
+### Screenshot and screen recording block
+
+- **Windows app:** The Cipher window sets content protection
+  (`setContentProtection(true)`, which uses `WDA_EXCLUDEFROMCAPTURE` on
+  Windows 10 version 2004 and later). Screenshots and screen recordings show a
+  black area where the Cipher window is. On older Windows versions, capture is
+  not blocked. Rebuild the desktop app to get this change.
+- **Android app:** The app sets `FLAG_SECURE` on its window. Android blocks
+  screenshots and screen recording of the app, and it hides the app preview in
+  the recent apps list. A rooted device or a camera pointed at the screen is
+  not blocked. Rebuild the APK to get this change.
+- **Web browser (partial shield only):** The web app hides the whole page
+  behind a **Partial screen shield** message when the tab is hidden or the
+  window loses focus. It also hides the page in print preview. This is a
+  limited shield. A website cannot block screenshots or screen recording. It
+  does not stop Print Screen, OBS, browser tools, or a camera. Use the Windows
+  or Android app for a real block. A phone or computer camera cannot be blocked
+  by any app.
+
 ## Use it
 
 1. Create an account with a username and any email address. Disposable and
@@ -435,8 +454,12 @@ limits are real:
   Dating profiles, locations, photos, likes, chat requests, and matches are
   stored on the server in plain text; they are not end-to-end encrypted. The
   server does not check age or identity.
-  A website cannot block screenshots or screen recording. The browser and the
-  operating system control that, so Cipher Dating cannot stop them.
+  In a web browser, the page shows a **Partial screen shield** when the tab is
+  hidden or the window loses focus, and the page is hidden in print preview.
+  This is a limited shield and cannot block screenshots or screen recording.
+  A website cannot block them; the browser and the operating system control
+  that. The Cipher Windows and Android apps block screenshots and screen
+  recording at the system level.
   Remove your dating profile and matches from the edit screen. Erasing your
   Cipher account also removes them.
 - **Not included yet:** one-way channels, communities, broadcast lists, event

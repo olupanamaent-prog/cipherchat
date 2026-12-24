@@ -1058,6 +1058,7 @@
     const foot = h('footer', 'dating-foot');
     foot.append(
       h('p', 'dating-hint', 'Dating profiles, likes, and matches are stored on the Cipher server, not end-to-end encrypted. Chats open in Cipher and are end-to-end encrypted. Only people you add as contacts can message you in Cipher.'),
+      h('p', 'dating-hint', 'Screen shield is partial: this page hides when the tab is hidden or the window loses focus, but a website cannot block screenshots or screen recording. Use the Cipher Windows or Android app for a real block.'),
     );
     const back = h('a', 'dating-back');
     back.href = '/';

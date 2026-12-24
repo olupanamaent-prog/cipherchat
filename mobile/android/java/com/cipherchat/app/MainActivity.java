@@ -24,6 +24,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
@@ -103,6 +104,9 @@ public class MainActivity extends Activity {
         ioExecutor = Executors.newSingleThreadExecutor();
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         Window window = getWindow();
+        // Block screenshots and screen recording in this Android app.
+        // FLAG_SECURE also hides the app preview in the recent apps list.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         window.setStatusBarColor(BG);
         window.setNavigationBarColor(BG);
 

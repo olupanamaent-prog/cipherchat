@@ -236,6 +236,9 @@ function createMainWindow(url) {
       spellcheck: false,
     },
   });
+  // Windows 10 2004 and later: the window is left out of screenshots and
+  // screen recordings (WDA_EXCLUDEFROMCAPTURE). macOS uses a similar block.
+  win.setContentProtection(true);
   mainWindow = win;
   Menu.setApplicationMenu(null);
 

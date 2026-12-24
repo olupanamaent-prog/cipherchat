@@ -1,7 +1,7 @@
 // Cipher app-shell service worker.
 // Static files are network-first with an offline cache fallback.
 // API requests, WebSocket upgrade requests, and anything cross-origin are never cached.
-const CACHE_NAME = 'cipher-shell-v7';
+const CACHE_NAME = 'cipher-shell-v8';
 const SHELL = [
   '/',
   '/index.html',
@@ -14,6 +14,7 @@ const SHELL = [
   '/security.js',
   '/proxy-rules.js',
   '/pwa.js',
+  '/shield.js',
   '/favicon.svg',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
