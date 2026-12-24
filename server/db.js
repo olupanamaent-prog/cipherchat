@@ -5,9 +5,8 @@
 // receipts are never written to the database.
 // Without DATABASE_URL, the server uses the local SQLite file in DATA_DIR.
 
-import pg from 'pg';
-
-const { Pool } = pg;
+// The pg package is loaded only when DATABASE_URL is set. This keeps the
+// Windows app local server small; it does not need Postgres support.
 
 // cipher_sessions and cipher_completed existed in an earlier version. Drop
 // them on every start so old traces do not stay in the database.
@@ -110,6 +109,13 @@ export async function connectRemoteStore(connectionString) {
   const raw = String(connectionString || '').trim();
   if (!raw) return null;
 
+  let Pool;
+  try {
+    const pg = await import('pg');
+    Pool = pg.default?.Pool || pg.Pool;
+  } catch {
+    throw new Error('Postgres support needs the pg package. Run npm install on the server.');
+  }
   const pool = new Pool({
     connectionString: withRequiredTls(raw),
     max: 4,

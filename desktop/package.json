@@ -37,6 +37,10 @@
         "to": "server/index.js"
       },
       {
+        "from": "../server/db.js",
+        "to": "server/db.js"
+      },
+      {
         "from": "../public",
         "to": "public",
         "filter": [
