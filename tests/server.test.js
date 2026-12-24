@@ -744,6 +744,118 @@ test('Cipher server security and relay behaviour', async (t) => {
     await sleep(60);
   });
 
+  await t.test('admin-only groups, 24-hour status media, call links, and mid-call invites', async () => {
+    const erinIdentity = await generateIdentity();
+    const erinReg = await api('/api/register', {
+      method: 'POST',
+      body: {
+        username: 'Frank_Group',
+        email: 'frank@mailinator.com',
+        password: 'frank-long-passphrase-44!',
+        publicBundle: erinIdentity.publicBundle,
+      },
+    });
+    assert.equal(erinReg.status, 201);
+    const erin = { token: erinReg.data.token, id: erinReg.data.user.id };
+    const erinWs = await ws(erin.token).auth();
+
+    // 24-hour status media follows the status privacy choice.
+    const photo = 'data:image/png;base64,iVBORw0KGgo=';
+    const saved = await api('/api/profile', {
+      method: 'POST',
+      token: bob.token,
+      body: {
+        statusMedia: { kind: 'photo', mime: 'image/png', data: photo, caption: 'Hi' },
+        statusPrivacy: 'selected',
+        statusAllowed: [alice.id],
+      },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.data.statusMedia.kind, 'photo');
+    assert.equal(saved.data.statusMedia.caption, 'Hi');
+    assert.ok(Number.isFinite(saved.data.statusMedia.createdAt));
+    const badMedia = await api('/api/profile', {
+      method: 'POST',
+      token: bob.token,
+      body: { statusMedia: { kind: 'photo', mime: 'image/png', data: 'data:text/html;base64,PHNjcmlwdD4=' } },
+    });
+    assert.equal(badMedia.status, 400);
+    const aliceMedia = await api(`/api/users/${bob.id}/profile`, { token: alice.token });
+    assert.equal(aliceMedia.data.statusMedia.caption, 'Hi');
+    const erinMedia = await api(`/api/users/${bob.id}/profile`, { token: erin.token });
+    assert.equal(erinMedia.data.statusVisible, false);
+    assert.equal(erinMedia.data.statusMedia, null);
+    const removed = await api('/api/profile', {
+      method: 'POST',
+      token: bob.token,
+      body: { statusMedia: null, statusPrivacy: 'everyone', statusAllowed: [] },
+    });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.data.statusMedia, null);
+
+    // Groups: creator is admin, admin-only posting is on, only admins add members.
+    const created = await api('/api/groups', {
+      method: 'POST',
+      token: alice.token,
+      body: { name: '  Team   chat  ', members: [bob.id] },
+    });
+    assert.equal(created.status, 201);
+    const group = created.data.group;
+    assert.equal(group.name, 'Team chat');
+    assert.equal(group.adminOnly, true);
+    assert.deepEqual(group.admins, [alice.id]);
+    assert.ok(group.members.includes(alice.id) && group.members.includes(bob.id));
+    const memberView = await api(`/api/groups/${group.id}`, { token: bob.token });
+    assert.equal(memberView.status, 200);
+    const erinGet = await api(`/api/groups/${group.id}`, { token: erin.token });
+    assert.equal(erinGet.status, 404);
+    const bobAdd = await api(`/api/groups/${group.id}/members`, {
+      method: 'POST',
+      token: bob.token,
+      body: { members: [erin.id] },
+    });
+    assert.equal(bobAdd.status, 403);
+    const aliceAdd = await api(`/api/groups/${group.id}/members`, {
+      method: 'POST',
+      token: alice.token,
+      body: { members: [erin.id] },
+    });
+    assert.equal(aliceAdd.status, 200);
+    assert.ok(aliceAdd.data.group.members.includes(erin.id));
+    const badGroup = await api('/api/groups', {
+      method: 'POST',
+      token: alice.token,
+      body: { name: 'Solo', members: [] },
+    });
+    assert.equal(badGroup.status, 400);
+
+    // Call link: host opens a link call, Erin joins by link, Bob is added mid-call.
+    const linkCallId = randomId();
+    aliceWs.send({ type: 'call', callId: linkCallId, kind: 'group-offer', participants: [], link: true });
+    await sleep(80);
+    erinWs.send({ type: 'call', callId: linkCallId, kind: 'link-join' });
+    const erinLinkInvite = await erinWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'group-invite');
+    assert.equal(erinLinkInvite.link, true);
+    assert.ok(erinLinkInvite.participants.includes(erin.id));
+    erinWs.send({ type: 'call', callId: linkCallId, kind: 'join' });
+    await aliceWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'participant-joined' && m.from === erin.id);
+    await erinWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'participant-joined');
+    aliceWs.send({ type: 'call', callId: linkCallId, kind: 'invite-add', participants: [bob.id] });
+    const bobAdded = await bobWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'group-invite');
+    assert.ok(bobAdded.participants.includes(bob.id));
+    const updated = await erinWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'participants-updated');
+    assert.ok(updated.participants.includes(bob.id));
+    await aliceWs.next((m) => m.type === 'call' && m.callId === linkCallId && m.kind === 'participants-updated');
+    aliceWs.send({ type: 'call', to: bob.id, callId: linkCallId, kind: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' });
+    await sleep(80);
+    aliceWs.send({ type: 'call', callId: linkCallId, kind: 'end' });
+    await sleep(80);
+    const noLink = randomId();
+    erinWs.send({ type: 'call', callId: noLink, kind: 'link-join' });
+    const noCall = await erinWs.next((m) => m.type === 'call_unavailable' && m.callId === noLink);
+    assert.equal(noCall.reason, 'no_call');
+  });
+
   await t.test('wipe cookie erases the account, sessions, sockets, and queued data', async () => {
     // Queue a message for Bob, then wipe him before he reads it.
     bobWs.close();

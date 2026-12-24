@@ -681,3 +681,144 @@ body {
     margin-left: 4px;
   }
 }
+
+/* ---------- Groups, call links, screen share, status media, AI ---------- */
+
+.group-lock-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin: 0 0 8px;
+  border-radius: 14px;
+  background: rgba(255, 196, 86, 0.14);
+  border: 1px solid rgba(255, 196, 86, 0.35);
+  color: #ffe3ad;
+  font-size: 13px;
+}
+
+.group-lock-banner.hidden {
+  display: none;
+}
+
+.call-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 360px;
+  margin: 8px auto 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  text-align: left;
+}
+
+.call-link-url {
+  word-break: break-all;
+  color: #cfe8ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.call-link-box .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.call-screen-grid {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  margin: 10px auto 0;
+}
+
+.call-screen-tile {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.call-screen-video {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  background: #000;
+}
+
+.call-screen-label {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 11px;
+}
+
+.call-btn.small.sharing {
+  background: rgba(80, 180, 255, 0.28);
+  border-color: rgba(80, 180, 255, 0.6);
+}
+
+.status-media-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 320px;
+}
+
+.status-media {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.status-media-caption {
+  margin: 0;
+  font-size: 13px;
+  color: #e9f3ff;
+}
+
+.status-media-preview,
+.friend-status-media {
+  margin: 6px 0;
+}
+
+.ai-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ai-result:empty {
+  display: none;
+}
+
+.touchup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.file-preview {
+  flex-wrap: wrap;
+}
+
+.profile-form .status-media-preview {
+  min-height: 20px;
+}

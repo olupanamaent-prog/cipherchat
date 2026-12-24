@@ -95,10 +95,21 @@ db.exec(`
     avatar TEXT NOT NULL DEFAULT '',
     status_text TEXT NOT NULL DEFAULT '',
     status_privacy TEXT NOT NULL DEFAULT 'everyone',
-    status_allowed TEXT NOT NULL DEFAULT '[]'
+    status_allowed TEXT NOT NULL DEFAULT '[]',
+    status_media TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    members TEXT NOT NULL,
+    admins TEXT NOT NULL,
+    admin_only INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
   );
 `);
 const accountColumns = new Set(db.prepare('PRAGMA table_info(accounts)').all().map((column) => column.name));
+if (!accountColumns.has('status_media')) db.exec("ALTER TABLE accounts ADD COLUMN status_media TEXT NOT NULL DEFAULT ''");
 if (!accountColumns.has('username')) db.exec('ALTER TABLE accounts ADD COLUMN username TEXT');
 if (!accountColumns.has('username_key')) db.exec('ALTER TABLE accounts ADD COLUMN username_key TEXT');
 if (!accountColumns.has('avatar')) db.exec("ALTER TABLE accounts ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
@@ -120,15 +131,27 @@ const stmts = {
   byWipe: db.prepare('SELECT * FROM accounts WHERE wipe_hash = ?'),
   remove: db.prepare('DELETE FROM accounts WHERE id = ?'),
   updateProfile: db.prepare(
-    'UPDATE accounts SET avatar = ?, status_text = ?, status_privacy = ?, status_allowed = ? WHERE id = ?',
+    'UPDATE accounts SET avatar = ?, status_text = ?, status_privacy = ?, status_allowed = ?, status_media = ? WHERE id = ?',
   ),
 };
+const groupStmts = {
+  insert: db.prepare(
+    `INSERT INTO groups (id, name, members, admins, admin_only, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, members = excluded.members, admins = excluded.admins, admin_only = excluded.admin_only`,
+  ),
+  updateMembers: db.prepare('UPDATE groups SET members = ?, admins = ? WHERE id = ?'),
+  byId: db.prepare('SELECT * FROM groups WHERE id = ?'),
+  all: db.prepare('SELECT * FROM groups'),
+};
+const groups = new Map(); // groupId -> { id, name, members, admins, adminOnly, createdBy, createdAt }
+const MAX_GROUP_MEMBERS = 32;
+const MAX_GROUP_NAME = 40;
 
 // Load accounts into the in-memory working database when DATABASE_URL is set.
 if (remoteStore) {
   const rows = await remoteStore.loadAccounts();
   const insertHydrated = db.prepare(
-    'INSERT INTO accounts (id, email_hmac, password_hash, enc_jwk, sign_jwk, wipe_hash, username, username_key, avatar, status_text, status_privacy, status_allowed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO accounts (id, email_hmac, password_hash, enc_jwk, sign_jwk, wipe_hash, username, username_key, avatar, status_text, status_privacy, status_allowed, status_media) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   for (const row of rows) {
     insertHydrated.run(
@@ -144,8 +167,49 @@ if (remoteStore) {
       row.status_text || '',
       row.status_privacy || 'everyone',
       row.status_allowed || '[]',
+      row.status_media || '',
     );
   }
+  for (const row of await remoteStore.loadGroups()) {
+    const id = String(row.id || '');
+    if (!UUID_RE.test(id)) continue;
+    let members = [];
+    let admins = [];
+    try {
+      members = JSON.parse(row.members || '[]');
+      admins = JSON.parse(row.admins || '[]');
+    } catch {
+      continue;
+    }
+    groups.set(id, {
+      id,
+      name: String(row.name || 'Group').slice(0, MAX_GROUP_NAME),
+      members: Array.isArray(members) ? members.filter((value) => typeof value === 'string') : [],
+      admins: Array.isArray(admins) ? admins.filter((value) => typeof value === 'string') : [],
+      adminOnly: Boolean(row.admin_only),
+      createdBy: String(row.created_by || ''),
+      createdAt: Number(row.created_at) || 0,
+    });
+  }
+}
+for (const row of groupStmts.all.all()) {
+  let members = [];
+  let admins = [];
+  try {
+    members = JSON.parse(row.members || '[]');
+    admins = JSON.parse(row.admins || '[]');
+  } catch {
+    continue;
+  }
+  groups.set(row.id, {
+    id: row.id,
+    name: row.name,
+    members: Array.isArray(members) ? members : [],
+    admins: Array.isArray(admins) ? admins : [],
+    adminOnly: Boolean(row.admin_only),
+    createdBy: row.created_by,
+    createdAt: Number(row.created_at) || 0,
+  });
 }
 
 // ---------- Password hashing (scrypt) ----------
@@ -263,6 +327,42 @@ function bundleFromRow(row) {
 const STATUS_PRIVACY = new Set(['everyone', 'selected', 'nobody']);
 const AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_AVATAR_CHARS = 40000;
+const STATUS_MEDIA_RE = /^data:(image\/(png|jpeg|webp)|video\/(mp4|webm));base64,[A-Za-z0-9+/]+={0,2}$/;
+const MAX_STATUS_MEDIA_CHARS = 6_000_000;
+const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
+
+function validateStatusMedia(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return '';
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const { kind, mime, data, caption } = value;
+  if (kind !== 'photo' && kind !== 'video') return null;
+  if (typeof data !== 'string' || !STATUS_MEDIA_RE.test(data) || data.length > MAX_STATUS_MEDIA_CHARS) return null;
+  const okMime = kind === 'photo' ? /^image\/(png|jpeg|webp)$/ : /^video\/(mp4|webm)$/;
+  if (typeof mime !== 'string' || !okMime.test(mime) || !data.startsWith(`data:${mime};base64,`)) return null;
+  return JSON.stringify({
+    kind,
+    mime,
+    data,
+    caption: cleanStatusText(caption).slice(0, 100),
+    createdAt: Date.now(),
+  });
+}
+
+// Returns the active status media (younger than 24 hours), or null.
+function statusMediaFromRow(row) {
+  const raw = row?.status_media || '';
+  if (!raw) return null;
+  try {
+    const media = JSON.parse(raw);
+    if (!media || typeof media !== 'object') return null;
+    if (!Number.isFinite(media.createdAt) || Date.now() - media.createdAt >= STATUS_TTL_MS) return null;
+    if (typeof media.data !== 'string' || !STATUS_MEDIA_RE.test(media.data)) return null;
+    return { kind: media.kind, mime: media.mime, data: media.data, caption: media.caption || '', createdAt: media.createdAt };
+  } catch {
+    return null;
+  }
+}
 
 function profileFromRow(row) {
   let allowed = [];
@@ -281,7 +381,7 @@ function profileFromRow(row) {
 }
 
 function ownProfile(row) {
-  return { id: row.id, username: usernameFromRow(row), ...profileFromRow(row) };
+  return { id: row.id, username: usernameFromRow(row), ...profileFromRow(row), statusMedia: statusMediaFromRow(row) };
 }
 
 function cleanStatusText(value) {
@@ -418,7 +518,7 @@ function sendJson(res, status, body, extraHeaders = {}) {
   res.end(payload);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
   const type = String(req.headers['content-type'] || '').toLowerCase();
   if (!type.includes('application/json')) {
     return Promise.reject(new HttpError(415, 'Requests must use JSON.', 'unsupported_media_type'));
@@ -429,7 +529,7 @@ function readJsonBody(req) {
     let tooLarge = false;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_JSON_BODY) tooLarge = true;
+      if (size > maxBytes) tooLarge = true;
       else chunks.push(chunk);
     });
     req.on('end', () => {
@@ -846,9 +946,12 @@ function relayCallSignal(ws, msg) {
       wsSend(ws, { type: 'call_unavailable', callId, reason: 'busy' });
       return;
     }
-    if (!Array.isArray(msg.participants)) return;
-    const invitees = [...new Set(msg.participants)];
-    if (invitees.length < 1 || invitees.length > 31) return;
+    const isLink = msg.link === true;
+    const rawList = Array.isArray(msg.participants) ? msg.participants : isLink ? [] : null;
+    if (!rawList) return;
+    const invitees = [...new Set(rawList)];
+    if (invitees.length > 31) return;
+    if (!isLink && invitees.length < 1) return;
     if (invitees.some((id) => typeof id !== 'string' || !UUID_RE.test(id) || id === ws.userId)) return;
     let reason = null;
     for (const id of invitees) {
@@ -870,6 +973,7 @@ function relayCallSignal(ws, msg) {
       from: ws.userId,
       to: null,
       kind: 'group',
+      link: isLink,
       participants,
       joined: new Set([ws.userId]),
       createdAt: now,
@@ -883,6 +987,32 @@ function relayCallSignal(ws, msg) {
   }
 
   const call = calls.get(callId);
+
+  // Join a group call through a shared call link. The link is the call ID.
+  if (kind === 'link-join') {
+    if (!call || call.kind !== 'group' || !call.link) {
+      wsSend(ws, { type: 'call_unavailable', callId, reason: 'no_call' });
+      return;
+    }
+    if (call.participants.has(ws.userId)) {
+      if (!call.joined.has(ws.userId)) {
+        wsSend(ws, { type: 'call', from: call.from, callId, kind: 'group-invite', participants: [...call.participants], joined: [...call.joined], link: true });
+      }
+      return;
+    }
+    if (userCall.has(ws.userId) && userCall.get(ws.userId) !== callId) {
+      wsSend(ws, { type: 'call_unavailable', callId, reason: 'busy' });
+      return;
+    }
+    if (call.joined.size >= 32 || call.participants.size >= 32) {
+      wsSend(ws, { type: 'call_unavailable', callId, reason: 'full' });
+      return;
+    }
+    call.participants.add(ws.userId);
+    userCall.set(ws.userId, callId);
+    wsSend(ws, { type: 'call', from: call.from, callId, kind: 'group-invite', participants: [...call.participants], joined: [...call.joined], link: true });
+    return;
+  }
 
   if (kind === 'offer') {
     if (typeof msg.sdp !== 'string' || msg.sdp.length < 20 || msg.sdp.length > 30_000) return;
@@ -920,6 +1050,61 @@ function relayCallSignal(ws, msg) {
 
   if (!call) return;
   if (!call.participants.has(ws.userId)) return;
+
+  // Add more people to a running group call.
+  if (kind === 'invite-add') {
+    if (call.kind !== 'group' || !call.joined.has(ws.userId) || !Array.isArray(msg.participants)) return;
+    const ids = [...new Set(msg.participants)].filter(
+      (id) => typeof id === 'string' && UUID_RE.test(id) && !call.participants.has(id),
+    );
+    if (!ids.length) return;
+    if (call.participants.size + ids.length > 32) {
+      wsSend(ws, { type: 'error', code: 'invite_failed', message: 'A group call can have up to 32 people.' });
+      return;
+    }
+    let reason = null;
+    for (const id of ids) {
+      if (!stmts.byId.get(id) || !isOnline(id)) {
+        reason = 'offline';
+        break;
+      }
+      if (userCall.has(id)) {
+        reason = 'busy';
+        break;
+      }
+    }
+    if (reason) {
+      wsSend(ws, {
+        type: 'error',
+        code: 'invite_failed',
+        message: `Someone you chose is ${reason === 'busy' ? 'on another call' : 'offline'}.`,
+      });
+      return;
+    }
+    for (const id of ids) {
+      call.participants.add(id);
+      userCall.set(id, callId);
+      sendToUser(id, {
+        type: 'call',
+        from: ws.userId,
+        callId,
+        kind: 'group-invite',
+        participants: [...call.participants],
+        joined: [...call.joined],
+      });
+    }
+    for (const id of call.joined) {
+      sendToUser(id, {
+        type: 'call',
+        from: ws.userId,
+        callId,
+        kind: 'participants-updated',
+        participants: [...call.participants],
+        joined: [...call.joined],
+      });
+    }
+    return;
+  }
 
   // Recording consent signals stay inside the active call. No recording data
   // passes through the relay; only request, answer, start, and stop notices.
@@ -1326,6 +1511,107 @@ async function handleWipe(req, res) {
   res.end();
 }
 
+// ---------- Groups (admin-only posting) ----------
+
+function cleanGroupName(value) {
+  return Array.from(
+    String(value ?? '')
+      .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .slice(0, MAX_GROUP_NAME)
+    .join('');
+}
+
+function groupPayload(group) {
+  return {
+    id: group.id,
+    name: group.name,
+    members: group.members,
+    admins: group.admins,
+    adminOnly: group.adminOnly,
+    createdBy: group.createdBy,
+    createdAt: group.createdAt,
+  };
+}
+
+function parseGroupMembers(value) {
+  if (!Array.isArray(value)) return null;
+  const ids = [...new Set(value.filter((id) => typeof id === 'string' && UUID_RE.test(id)))].slice(0, MAX_GROUP_MEMBERS);
+  if (ids.some((id) => !stmts.byId.get(id))) return null;
+  return ids;
+}
+
+async function saveGroup(group) {
+  groups.set(group.id, group);
+  if (remoteStore) {
+    try {
+      await remoteStore.saveGroup(group);
+    } catch (error) {
+      logRemoteError(error);
+    }
+  }
+  groupStmts.insert.run(
+    group.id,
+    group.name,
+    JSON.stringify(group.members),
+    JSON.stringify(group.admins),
+    group.adminOnly ? 1 : 0,
+    group.createdBy,
+    group.createdAt,
+  );
+}
+
+async function handleCreateGroup(req, res, auth) {
+  requireJsonPost(req);
+  enforceRate(`group-create:${auth.tokenHash}`, 20, 60 * 1000);
+  const body = await readJsonBody(req);
+  const name = cleanGroupName(body.name);
+  if (!name) throw new HttpError(400, 'Enter a group name.', 'bad_group');
+  const memberIds = parseGroupMembers(body.members);
+  if (!memberIds) throw new HttpError(400, 'Group members must be existing Cipher accounts.', 'bad_group');
+  const members = [...new Set([auth.userId, ...memberIds])];
+  if (members.length < 2) throw new HttpError(400, 'Choose at least one other person for the group.', 'bad_group');
+  if (members.length > MAX_GROUP_MEMBERS) throw new HttpError(400, `A group can have up to ${MAX_GROUP_MEMBERS} people.`, 'bad_group');
+  const group = {
+    id: crypto.randomUUID(),
+    name,
+    members,
+    admins: [auth.userId],
+    adminOnly: true,
+    createdBy: auth.userId,
+    createdAt: Date.now(),
+  };
+  await saveGroup(group);
+  sendJson(res, 201, { group: groupPayload(group) });
+}
+
+async function handleGetGroup(req, res, auth, groupId) {
+  requireMethod(req, 'GET');
+  enforceRate(`group-get:${auth.tokenHash}`, 120, 60 * 1000);
+  const group = groups.get(groupId);
+  if (!group) throw new HttpError(404, 'This group no longer exists.', 'not_found');
+  if (!group.members.includes(auth.userId)) throw new HttpError(404, 'This group no longer exists.', 'not_found');
+  sendJson(res, 200, { group: groupPayload(group) });
+}
+
+async function handleAddGroupMembers(req, res, auth, groupId) {
+  requireJsonPost(req);
+  enforceRate(`group-add:${auth.tokenHash}`, 30, 60 * 1000);
+  const group = groups.get(groupId);
+  if (!group) throw new HttpError(404, 'This group no longer exists.', 'not_found');
+  if (!group.admins.includes(auth.userId)) throw new HttpError(403, 'Only a group admin can add members.', 'forbidden');
+  const body = await readJsonBody(req);
+  const added = parseGroupMembers(body.members);
+  if (!added || !added.length) throw new HttpError(400, 'Choose at least one Cipher account.', 'bad_group');
+  const members = [...new Set([...group.members, ...added])];
+  if (members.length > MAX_GROUP_MEMBERS) throw new HttpError(400, `A group can have up to ${MAX_GROUP_MEMBERS} people.`, 'bad_group');
+  group.members = members;
+  await saveGroup(group);
+  sendJson(res, 200, { group: groupPayload(group) });
+}
+
 async function handleLogout(req, res, auth) {
   requireMethod(req, 'POST');
   if (!sameOrigin(req)) throw new HttpError(403, 'Cross-origin request refused.', 'bad_origin');
@@ -1347,8 +1633,23 @@ async function handleUpdateProfile(req, res, auth) {
   enforceRate(`profile-update:${auth.tokenHash}`, 30, 60 * 1000);
   const row = stmts.byId.get(auth.userId);
   if (!row) throw new HttpError(404, 'Account not found.', 'not_found');
-  const body = await readJsonBody(req);
+  const body = await readJsonBody(req, 6_500_000);
   const current = profileFromRow(row);
+  let statusMedia = row.status_media || '';
+  if (body.statusMedia !== undefined) {
+    const validated = validateStatusMedia(body.statusMedia);
+    if (validated === null) throw new HttpError(400, 'Status media must be a small photo (PNG, JPEG, WebP) or video (MP4, WebM).', 'bad_status');
+    statusMedia = validated;
+  }
+  if (statusMedia) {
+    // Drop an expired status so old media does not stay in storage.
+    try {
+      const parsed = JSON.parse(statusMedia);
+      if (!parsed || !Number.isFinite(parsed.createdAt) || Date.now() - parsed.createdAt >= STATUS_TTL_MS) statusMedia = '';
+    } catch {
+      statusMedia = '';
+    }
+  }
 
   const avatar = body.avatar === undefined ? current.avatar : body.avatar;
   if (typeof avatar !== 'string' || avatar.length > MAX_AVATAR_CHARS || (avatar !== '' && !AVATAR_RE.test(avatar))) {
@@ -1377,8 +1678,8 @@ async function handleUpdateProfile(req, res, auth) {
   }
 
   const allowedJson = JSON.stringify(statusAllowed);
-  if (remoteStore) await remoteStore.updateProfile(auth.userId, avatar, statusText, statusPrivacy, allowedJson);
-  stmts.updateProfile.run(avatar, statusText, statusPrivacy, allowedJson, auth.userId);
+  if (remoteStore) await remoteStore.updateProfile(auth.userId, avatar, statusText, statusPrivacy, allowedJson, statusMedia);
+  stmts.updateProfile.run(avatar, statusText, statusPrivacy, allowedJson, statusMedia, auth.userId);
   const updated = stmts.byId.get(auth.userId);
   notifyWatchers(auth.userId, isOnline(auth.userId));
   sendJson(res, 200, ownProfile(updated));
@@ -1399,6 +1700,7 @@ async function handleUserProfile(req, res, auth, userId) {
     avatar: profile.avatar,
     statusVisible: visible,
     statusText: visible ? profile.statusText : '',
+    statusMedia: visible ? statusMediaFromRow(row) : null,
     online: visible ? isOnline(userId) : false,
     checkedAt: Date.now(),
   });
@@ -1482,6 +1784,20 @@ async function handleRequest(req, res) {
   }
   if (pathname === '/api/lookup') {
     await handleLookup(req, res, requireAuth(req));
+    return;
+  }
+  if (pathname === '/api/groups') {
+    await handleCreateGroup(req, res, requireAuth(req));
+    return;
+  }
+  const groupMatch = /^\/api\/groups\/([0-9a-f-]{36})$/i.exec(pathname);
+  if (groupMatch) {
+    await handleGetGroup(req, res, requireAuth(req), groupMatch[1]);
+    return;
+  }
+  const groupMembersMatch = /^\/api\/groups\/([0-9a-f-]{36})\/members$/i.exec(pathname);
+  if (groupMembersMatch) {
+    await handleAddGroupMembers(req, res, requireAuth(req), groupMembersMatch[1]);
     return;
   }
   if (pathname === '/api/profile') {

@@ -30,7 +30,18 @@ CREATE TABLE IF NOT EXISTS cipher_accounts (
   avatar TEXT NOT NULL DEFAULT '',
   status_text TEXT NOT NULL DEFAULT '',
   status_privacy TEXT NOT NULL DEFAULT 'everyone',
-  status_allowed TEXT NOT NULL DEFAULT '[]'
+  status_allowed TEXT NOT NULL DEFAULT '[]',
+  status_media TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE cipher_accounts ADD COLUMN IF NOT EXISTS status_media TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS cipher_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  members TEXT NOT NULL,
+  admins TEXT NOT NULL,
+  admin_only INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS cipher_pending (
   recipient_id TEXT NOT NULL,
@@ -103,7 +114,7 @@ export async function connectRemoteStore(connectionString) {
     async loadAccounts() {
       const { rows } = await q(
         `SELECT id, email_hmac, password_hash, enc_jwk, sign_jwk, wipe_hash, username, username_key,
-                avatar, status_text, status_privacy, status_allowed
+                avatar, status_text, status_privacy, status_allowed, status_media
            FROM cipher_accounts`,
       );
       return rows;
@@ -117,10 +128,38 @@ export async function connectRemoteStore(connectionString) {
       );
     },
 
-    async updateProfile(userId, avatar, statusText, statusPrivacy, statusAllowed) {
+    async updateProfile(userId, avatar, statusText, statusPrivacy, statusAllowed, statusMedia = '') {
       await q(
-        'UPDATE cipher_accounts SET avatar = $1, status_text = $2, status_privacy = $3, status_allowed = $4 WHERE id = $5',
-        [avatar, statusText, statusPrivacy, statusAllowed, userId],
+        'UPDATE cipher_accounts SET avatar = $1, status_text = $2, status_privacy = $3, status_allowed = $4, status_media = $5 WHERE id = $6',
+        [avatar, statusText, statusPrivacy, statusAllowed, statusMedia, userId],
+      );
+    },
+
+    async loadGroups() {
+      const { rows } = await q(
+        'SELECT id, name, members, admins, admin_only, created_by, created_at FROM cipher_groups',
+      );
+      return rows;
+    },
+
+    async saveGroup(group) {
+      await q(
+        `INSERT INTO cipher_groups (id, name, members, admins, admin_only, created_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name,
+           members = EXCLUDED.members,
+           admins = EXCLUDED.admins,
+           admin_only = EXCLUDED.admin_only`,
+        [
+          group.id,
+          group.name,
+          JSON.stringify(group.members),
+          JSON.stringify(group.admins),
+          group.adminOnly ? 1 : 0,
+          group.createdBy,
+          group.createdAt,
+        ],
       );
     },
 

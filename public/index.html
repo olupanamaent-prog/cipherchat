@@ -64,6 +64,9 @@
       <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
       <symbol id="i-reply" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
+      <symbol id="i-users-plus" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M20 8v6M17 11h6"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
     </svg>
 
     <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
@@ -311,6 +314,9 @@
             <span class="brand-sub">Private messenger</span>
           </div>
           <div class="head-actions">
+            <button class="icon-btn" id="new-group-btn" type="button" aria-label="New group" title="New group">
+              <svg class="icon" aria-hidden="true"><use href="#i-users-plus"></use></svg>
+            </button>
             <button class="icon-btn" id="group-call-btn" type="button" aria-label="Start group call" title="Conference call">
               <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>
             </button>
@@ -419,6 +425,11 @@
             <button class="btn btn-secondary btn-xs" id="unblock-btn" type="button">Unblock</button>
           </div>
 
+          <div id="group-lock-banner" class="blocked-banner hidden">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+            <span>Only group admins can send messages in this group.</span>
+          </div>
+
           <div id="pinned-bar" class="pinned-bar hidden"></div>
 
           <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Messages" tabindex="0"></div>
@@ -455,6 +466,9 @@
               </button>
               <button class="icon-btn compose-icon" id="scan-btn" type="button" aria-label="Scan a document with the camera" title="Scan a document">
                 <svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>
+              </button>
+              <button class="icon-btn compose-icon" id="ai-btn" type="button" aria-label="AI writing tools" title="AI writing tools">
+                <svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg>
               </button>
               <button class="icon-btn compose-icon" id="voice-btn" type="button" aria-label="Record voice note" title="Record voice note">
                 <svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg>

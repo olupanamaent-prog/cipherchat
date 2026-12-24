@@ -363,9 +363,41 @@ Proxy limits:
 Cipher is built with care, but no app is "100% secure" or "unhackable". These
 limits are real:
 
+- **Groups and admin-only groups:** A group has a name, a member list, and
+  admins. The server stores this list so every member can fetch it. Messages
+  are still sent as one end-to-end encrypted copy per member. In an admin-only
+  group, the app on each member's device ignores messages that are not from an
+  admin, and the composer is locked for other members. This is enforced by
+  client code that a modified app could bypass, so treat it as a moderation
+  tool, not a hard security boundary. Group edits, delete-for-everyone,
+  reactions, and read receipts are not supported. Group calls are started from
+  the group call button.
+- **Call links:** A link looks like `/?call=<id>`. Any signed-in Cipher user
+  can open it and join that call while the host's call is active. The link
+  does not work after the call ends, and people without a Cipher account must
+  register first. Anyone with the link can join, so share it only with people
+  you trust.
+- **Add people mid-call:** A joined member can invite more accepted contacts.
+  Each invited person must be online and free. Up to 32 people can be in one
+  call.
+- **Screen sharing:** The call overlay has a screen button (1-to-1 and group
+  calls). The browser asks which screen or tab to share. Shared video uses the
+  same encrypted peer connections as call audio. Screen sharing relies on the
+  browser's `getDisplayMedia`; some mobile browsers do not support it.
+- **24-hour photo or video status:** In Settings you can post a small photo
+  or short video with a caption. It shows in your status for 24 hours to people
+  allowed by your status privacy. **This media is stored on the server, not
+  end-to-end encrypted**, so the server can read it. No AI or status ring UI is
+  provided.
+- **AI tools (optional, off by default):** The sparkle button in a chat opens
+  writing help (improve, shorten, friendlier tone) and reply suggestions.
+  Cipher has no AI service of its own. You must add your own OpenAI-compatible
+  address, model, and API key in Settings. The key is kept only in this browser.
+  The text you pick is sent to that provider, so do not use it for secrets.
+  Photo touch-up filters (enhance, black and white, warm) run on your device
+  with no AI service.
 - **Not included yet:** one-way channels, communities, broadcast lists, event
-  invites, admin-only groups, call links, screen sharing, adding people to a
-  live call, 24-hour photo or video status posts, live location sharing,
+  invites, live location sharing,
   disappearing-message timers other than 1 hour, two-step verification,
   passkeys, recovery email, multi-device linking, multiple accounts, phone
   number change, AI tools, files over 4 MB, and voice transcription. Some of

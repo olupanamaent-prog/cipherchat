@@ -47,6 +47,9 @@ const PROXY_KEY = 'cipher.proxy.v1';
 const PROXY_RULES_KEY = 'cipher.proxy.rules.v1';
 const ANY_FILES_KEY = 'cipher.files.any.v1';
 const TURN_KEY = 'cipher.turn.v1';
+const AI_KEY = 'cipher.ai.v1';
+const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
+const GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DB_NAME = 'cipher-vault';
 const DB_STORE = 'kv';
 const VAULT_RECORD = 'vault';
@@ -79,6 +82,9 @@ const state = {
   searchFilter: 'all',
   replyDraft: null,
   editing: null,
+  pendingCallLink: null,
+  friendStatusMedia: new Map(),
+  ownStatusMedia: null,
   composerFile: null,
   filePreviewError: null,
   acceptAnyFiles: storageGet(ANY_FILES_KEY) === '1',
@@ -146,6 +152,7 @@ const dom = {
   wipedContinue: $('#wiped-continue'),
   meAvatar: $('#me-avatar'),
   profileBtn: $('#profile-btn'),
+  newGroupBtn: $('#new-group-btn'),
   addContactBtn: $('#add-contact-btn'),
   settingsBtn: $('#settings-btn'),
   chatSearch: $('#chat-search'),
@@ -156,6 +163,7 @@ const dom = {
   replyBarPreview: $('#reply-bar-preview'),
   replyCancel: $('#reply-cancel'),
   scanBtn: $('#scan-btn'),
+  aiBtn: $('#ai-btn'),
   chatList: $('#chat-list'),
   lockCountdown: $('#lock-countdown'),
   lockNowBtn: $('#lock-now-btn'),
@@ -176,6 +184,7 @@ const dom = {
   acceptRequestBtn: $('#accept-request-btn'),
   blockRequestBtn: $('#block-request-btn'),
   blockedBanner: $('#blocked-banner'),
+  groupLockBanner: $('#group-lock-banner'),
   unblockBtn: $('#unblock-btn'),
   messages: $('#messages'),
   composeArea: $('#compose-area'),
@@ -707,6 +716,7 @@ function makeVault({ id, email, username, identity }) {
     profile: { id, email, username: displayName, name: displayName, createdAt: Date.now() },
     identity,
     contacts: [],
+    groups: [],
     messages: [],
   };
 }
@@ -1277,6 +1287,7 @@ async function enterApp({ fresh = false } = {}) {
   state.idle.countdown = '';
   if (pruneMessages()) persistVault();
   vaultSettings();
+  if (!Array.isArray(state.vault.groups)) state.vault.groups = [];
   if (!state.activeChatId || !getChatInfo(state.activeChatId)) state.activeChatId = chooseDefaultChat();
   if (state.activeChatId && !isSelfChat(state.activeChatId)) markChatRead(state.activeChatId);
   resetComposer();
@@ -1309,8 +1320,35 @@ function isSelfChat(id) {
   return Boolean(state.vault && id === state.vault.profile.id);
 }
 
+function getGroup(id) {
+  if (!state.vault || !Array.isArray(state.vault.groups)) return null;
+  return state.vault.groups.find((group) => group.id === id) || null;
+}
+
+function isGroupAdmin(group) {
+  return Boolean(group && state.vault && Array.isArray(group.admins) && group.admins.includes(state.vault.profile.id));
+}
+
 function getChatInfo(id) {
   if (!state.vault || !id) return null;
+  const group = getGroup(id);
+  if (group) {
+    return {
+      id,
+      group: true,
+      self: false,
+      name: group.name,
+      email: `Group · ${group.members.length} ${group.members.length === 1 ? 'member' : 'members'}`,
+      username: '',
+      avatar: '',
+      verified: false,
+      blocked: false,
+      request: false,
+      admins: group.admins,
+      adminOnly: group.adminOnly !== false,
+      createdBy: group.createdBy,
+    };
+  }
   if (isSelfChat(id)) {
     return {
       id,
@@ -1463,14 +1501,14 @@ function markChatRead(chatId) {
   }
   if (!ids.length) return 0;
   persistVault();
-  sendReadReceipts(chatId, ids);
+  if (!getChatInfo(chatId)?.group) sendReadReceipts(chatId, ids);
   return ids.length;
 }
 
 function sendReadReceiptsForActiveChat() {
   if (!state.vault || !state.wsReady || !state.activeChatId || isSelfChat(state.activeChatId)) return;
   const chat = getChatInfo(state.activeChatId);
-  if (!chat || chat.blocked || chat.request || document.visibilityState === 'hidden') return;
+  if (!chat || chat.blocked || chat.request || chat.group || document.visibilityState === 'hidden') return;
   const ids = state.vault.messages
     .filter((message) => message.chatId === chat.id && message.from === chat.id && message.read)
     .slice(-200)
@@ -1563,6 +1601,7 @@ function chatItemEl(chat) {
   const body = el('span', { class: 'chat-item-body' });
   const top = el('span', { class: 'chat-item-top' });
   top.append(el('span', { class: 'chat-item-name', text: chat.name }));
+  if (chat.group) top.append(el('span', { class: 'pin-tag', text: 'Group' }));
   if (chat.request) top.append(el('span', { class: 'pin-tag', text: 'New' }));
   else if (chat.blocked) top.append(el('span', { class: 'pin-tag blocked', text: 'Blocked' }));
   if (chat.last) top.append(el('span', { class: 'chat-item-time', text: formatTime(chat.last.sentAt) }));
@@ -1592,6 +1631,18 @@ function renderChatList() {
   const chats = [
     { id: profile.id, self: true, name: 'Saved messages', email: profile.email, username: profile.username, blocked: false, request: false, verified: true },
     ...state.vault.contacts.map((contact) => ({ ...contact, self: false })),
+    ...(state.vault.groups || []).map((group) => ({
+      id: group.id,
+      group: true,
+      self: false,
+      name: group.name,
+      username: '',
+      email: `Group · ${group.members.length} members`,
+      avatar: '',
+      blocked: false,
+      request: false,
+      verified: false,
+    })),
   ];
   const handle = `@${(profile.username || '').toLowerCase()}`;
   for (const chat of chats) {
@@ -1665,11 +1716,15 @@ function renderChatView(forceScroll = false) {
 
   const statusText = info.self
     ? 'Only on this device'
-    : info.blocked
-      ? 'Blocked'
-      : info.verified
-        ? 'Verified · End-to-end encrypted'
-        : 'End-to-end encrypted';
+    : info.group
+      ? info.adminOnly
+        ? 'Admin-only group · End-to-end encrypted'
+        : 'Group · End-to-end encrypted'
+      : info.blocked
+        ? 'Blocked'
+        : info.verified
+          ? 'Verified · End-to-end encrypted'
+          : 'End-to-end encrypted';
   clearNode(dom.chatStatus);
   dom.chatStatus.append(
     icon(info.blocked ? 'ban' : !info.self && info.verified ? 'shield-check' : 'lock'),
@@ -1679,24 +1734,32 @@ function renderChatView(forceScroll = false) {
     dom.chatStatus.append(document.createTextNode(' · '), el('span', { class: 'online-text', text: 'online' }));
   }
 
-  dom.callBtn.disabled = info.self || info.blocked || info.request;
+  dom.callBtn.disabled = info.self || info.blocked || info.request || info.group;
   dom.callBtn.title = dom.callBtn.disabled ? 'Calls need an accepted contact' : 'Encrypted call';
-  dom.chatPeerBtn.setAttribute('aria-label', info.self ? 'Saved messages info' : 'Contact info');
+  dom.chatPeerBtn.setAttribute(
+    'aria-label',
+    info.self ? 'Saved messages info' : info.group ? 'Group info' : 'Contact info',
+  );
 
   dom.requestBanner.classList.toggle('hidden', !info.request);
   if (info.request) {
     dom.requestBannerText.textContent = `New sender — not in your contacts. Verify ${info.name}'s safety number before you share anything.`;
   }
   dom.blockedBanner.classList.toggle('hidden', !info.blocked);
+  const group = info.group ? getGroup(info.id) : null;
+  const canPost = !info.group || info.adminOnly === false || isGroupAdmin(group);
+  if (dom.groupLockBanner) dom.groupLockBanner.classList.toggle('hidden', !(info.group && !canPost));
 
-  const canCompose = !info.blocked && !info.request;
+  const canCompose = !info.blocked && !info.request && canPost;
   dom.composeArea.classList.toggle('hidden', !canCompose);
   setComposeHint(
     info.self
       ? 'Saved on this device only. Notes disappear 1 hour after they are written.'
-      : 'Encrypted on your device. Messages disappear 1 hour after they are sent.',
+      : info.group
+        ? 'Encrypted on your device for every member. Messages disappear 1 hour after they are sent.'
+        : 'Encrypted on your device. Messages disappear 1 hour after they are sent.',
   );
-  dom.messageInput.placeholder = info.self ? 'Message yourself' : 'Type a message';
+  dom.messageInput.placeholder = info.self ? 'Message yourself' : info.group ? `Message ${info.name}` : 'Type a message';
 
   renderMessages(forceScroll);
   updatePinnedBar();
@@ -2291,6 +2354,16 @@ function renderSafeFilePreview() {
     ),
     previewRemoveButton(),
   );
+  if (file.mime?.startsWith('image/') && typeof file.data === 'string' && file.data.startsWith('data:image/')) {
+    const touchRow = el('div', { class: 'touchup-row' });
+    for (const [mode, label] of [['enhance', 'Enhance'], ['bw', 'Black & white'], ['warm', 'Warm']]) {
+      const button = el('button', { class: 'btn btn-secondary btn-xs', type: 'button', text: label });
+      button.addEventListener('click', () => void touchUpComposerImage(mode));
+      touchRow.append(button);
+    }
+    touchRow.append(el('span', { class: 'field-hint', text: 'Touch-up runs on this device.' }));
+    dom.filePreview.append(touchRow);
+  }
   updateViewOnceUI();
 }
 
@@ -2693,6 +2766,10 @@ function submitComposer() {
   if (!state.vault || state.screen !== 'app') return;
   const info = getChatInfo(state.activeChatId);
   if (!info || info.blocked || info.request) return;
+  if (info.group && info.adminOnly !== false && !isGroupAdmin(getGroup(info.id))) {
+    toast('Only group admins can send messages in this group.', 'warn');
+    return;
+  }
   if (state.editing) {
     submitEdit();
     return;
@@ -2756,13 +2833,757 @@ function submitComposer() {
       delete message.file.data;
       message.viewOnceConsumed = true;
     }
+  } else if (info.group) {
+    message.status = 'sent';
   }
   pruneMessages();
   persistVault();
   renderChatList();
   renderChatView(true);
-  if (!info.self) void sendEnvelopeForMessage(message, info);
+  if (info.group) void sendGroupMessage(message, getGroup(info.id));
+  else if (!info.self) void sendEnvelopeForMessage(message, info);
   resetIdle();
+}
+
+// ---------- Groups, call links, status media, AI helpers ----------
+
+async function fetchGroupFromServer(groupId) {
+  if (!state.vault || !state.session?.token || !GROUP_ID_RE.test(groupId)) return null;
+  try {
+    const data = await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { token: state.session.token });
+    const g = data?.group;
+    if (!g || typeof g.id !== 'string' || !Array.isArray(g.members)) return null;
+    const me = state.vault.profile;
+    const members = [];
+    for (const id of g.members) {
+      if (typeof id !== 'string') continue;
+      if (id === me.id) {
+        members.push({ id, name: me.username || me.name || 'You', username: me.username || '', publicBundle: state.vault.identity.publicBundle });
+        continue;
+      }
+      const contact = getContact(id);
+      if (contact && contact.publicBundle) {
+        members.push({ id, name: contact.name, username: contact.username || '', publicBundle: contact.publicBundle });
+        continue;
+      }
+      try {
+        const bundle = await apiFetch(`/api/users/${encodeURIComponent(id)}/bundle`, { token: state.session.token });
+        const name = sanitizeDisplayName(bundle.username) || 'Member';
+        members.push({ id, name, username: name, publicBundle: normalizeBundle(bundle.publicBundle) });
+      } catch {
+        /* account may be gone */
+      }
+    }
+    const group = {
+      id: g.id,
+      name: sanitizeDisplayName(g.name) || 'Group',
+      adminOnly: g.adminOnly !== false,
+      admins: Array.isArray(g.admins) ? g.admins.filter((value) => typeof value === 'string') : [],
+      createdBy: typeof g.createdBy === 'string' ? g.createdBy : '',
+      createdAt: Number(g.createdAt) || Date.now(),
+      members,
+    };
+    if (!Array.isArray(state.vault.groups)) state.vault.groups = [];
+    const index = state.vault.groups.findIndex((item) => item.id === group.id);
+    if (index >= 0) state.vault.groups[index] = group;
+    else state.vault.groups.push(group);
+    persistVault();
+    return group;
+  } catch {
+    return null;
+  }
+}
+
+async function sendGroupMessage(message, group) {
+  if (!state.vault || state.screen !== 'app' || !state.vaultKey || !group) return;
+  const profile = state.vault.profile;
+  const me = profile.id;
+  const payload = {
+    kind: message.kind,
+    senderName: profile.username || profile.name || nameFromEmail(profile.email),
+    groupId: group.id,
+    msgId: message.id,
+  };
+  if (message.kind === 'file') {
+    payload.file = {
+      name: message.file.name,
+      mime: message.file.mime,
+      size: message.file.size,
+      kind: message.file.kind,
+      data: message.file.data,
+    };
+    if (message.file.voice) payload.file.voice = true;
+    if (message.file.duration) payload.file.duration = message.file.duration;
+    if (message.file.unchecked) payload.file.unchecked = true;
+    if (message.viewOnce) payload.viewOnce = true;
+    if (message.caption) payload.caption = message.caption.slice(0, 300);
+  } else {
+    payload.text = message.text;
+  }
+  if (message.replyTo) {
+    payload.replyTo = {
+      id: String(message.replyTo.id || '').slice(0, 64),
+      fromName: String(message.replyTo.fromName || 'Contact').slice(0, 60),
+      text: String(message.replyTo.text || '').slice(0, 160),
+    };
+  }
+  let delivered = 0;
+  for (const member of group.members) {
+    if (!member || member.id === me || !member.publicBundle) continue;
+    try {
+      const envelope = await encryptMessage({
+        identityPrivateKeys: state.vault.identity.privateKeys,
+        recipientBundle: member.publicBundle,
+        senderId: me,
+        recipientId: member.id,
+        id: randomId(),
+        sentAt: message.sentAt,
+        payload,
+      });
+      if (!state.vault || state.screen !== 'app' || !state.wsReady) return;
+      if (sendWs({ type: 'message', envelope })) delivered += 1;
+    } catch {
+      /* skip one member if encryption fails */
+    }
+  }
+  if (!delivered && group.members.some((member) => member.id !== me)) {
+    toast('The group message could not be sent to anyone.', 'warn');
+  }
+}
+
+function openNewGroupModal() {
+  if (!state.vault) return;
+  const contacts = state.vault.contacts.filter((contact) => !contact.blocked && !contact.request);
+  if (!contacts.length) {
+    toast('Add and accept a contact before you create a group.', 'info', 3600);
+    return;
+  }
+  const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const nameInput = el('input', { id: 'new-group-name', type: 'text', placeholder: 'e.g. Family', maxLength: 40, autocomplete: 'off' });
+  const nameField = el(
+    'div',
+    { class: 'field' },
+    el('label', { htmlFor: 'new-group-name', text: 'Group name' }),
+    el('div', { class: 'input-wrap' }, nameInput),
+    el('p', { class: 'field-hint', text: 'The name and the member list are stored on the server. Messages stay end-to-end encrypted.' }),
+  );
+  const list = el('div', { class: 'call-pick-list' });
+  const boxes = [];
+  for (const contact of contacts) {
+    const box = el('input', { type: 'checkbox', value: contact.id });
+    boxes.push(box);
+    list.append(
+      el(
+        'label',
+        { class: 'check-row call-pick-row' },
+        box,
+        el(
+          'span',
+          { class: 'call-pick-person' },
+          el('strong', { text: contact.name }),
+          el('span', { class: 'field-hint', text: contact.username ? `@${contact.username}` : contact.email || '' }),
+        ),
+      ),
+    );
+  }
+  const createBtn = el('button', { class: 'btn btn-primary', type: 'submit' }, icon('users-plus'), el('span', { text: 'Create group' }));
+  const cancelBtn = el('button', { class: 'btn btn-secondary', type: 'button', text: 'Cancel', on: { click: closeModal } });
+  const form = el(
+    'form',
+    { class: 'modal-form', attrs: { novalidate: true } },
+    nameField,
+    el('p', { class: 'field-hint', text: 'Only you (the admin) can post in this group. Choose 1 to 31 contacts.' }),
+    list,
+    errorBox,
+    el('div', { class: 'modal-actions' }, cancelBtn, createBtn),
+  );
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (createBtn.getAttribute('aria-busy') === 'true') return;
+    hideError(errorBox);
+    const name = nameInput.value.trim();
+    const selected = boxes.filter((box) => box.checked).map((box) => box.value);
+    if (!name) {
+      showError(errorBox, 'Enter a group name.');
+      return;
+    }
+    if (!selected.length) {
+      showError(errorBox, 'Choose at least one contact.');
+      return;
+    }
+    setBusy(createBtn, true, 'Creating…');
+    try {
+      const chosen = contacts.filter((contact) => selected.includes(contact.id));
+      const data = await apiFetch('/api/groups', { method: 'POST', body: { name, members: selected } });
+      const g = data.group;
+      const profile = state.vault.profile;
+      const group = {
+        id: g.id,
+        name: sanitizeDisplayName(g.name) || name,
+        adminOnly: g.adminOnly !== false,
+        admins: Array.isArray(g.admins) ? g.admins : [profile.id],
+        createdBy: g.createdBy || profile.id,
+        createdAt: Number(g.createdAt) || Date.now(),
+        members: [
+          { id: profile.id, name: profile.username || profile.name || 'You', username: profile.username || '', publicBundle: state.vault.identity.publicBundle },
+          ...chosen.map((contact) => ({ id: contact.id, name: contact.name, username: contact.username || '', publicBundle: contact.publicBundle })),
+        ],
+      };
+      if (!Array.isArray(state.vault.groups)) state.vault.groups = [];
+      state.vault.groups.push(group);
+      persistVault();
+      renderChatList();
+      closeModal();
+      openChat(group.id);
+      toast('Group created. Only admins can post messages.', 'success', 3600);
+    } catch (error) {
+      showError(errorBox, error.message || 'The group could not be created.');
+      setBusy(createBtn, false, 'Create group');
+    }
+  });
+  openModal([modalHeader('New group', 'Create an admin-only group. As the creator, you are the first admin.'), form], 'new-group');
+  resetIdle();
+}
+
+function openGroupInfoModal(chat) {
+  const group = getGroup(chat.id);
+  if (!group) return;
+  const me = state.vault.profile.id;
+  const admin = isGroupAdmin(group);
+  const content = [
+    modalHeader('Group info'),
+    el(
+      'div',
+      { class: 'contact-hero' },
+      avatarEl(group.name, group.id, 'avatar-lg', {}),
+      el('h2', { text: group.name }),
+      el('p', { class: 'peer-email', text: `Group · ${group.members.length} members` }),
+      el('span', { class: 'verified-chip' }, icon('shield'), el('span', { text: 'Admin-only posting' })),
+    ),
+  ];
+  const list = el('div', { class: 'storage-list' });
+  for (const member of group.members) {
+    const memberAdmin = group.admins.includes(member.id);
+    list.append(
+      el(
+        'div',
+        { class: 'storage-row' },
+        avatarEl(member.name, member.id, 'avatar-sm', {}),
+        el(
+          'div',
+          { class: 'storage-meta' },
+          el('strong', { text: member.id === me ? `${member.name} (you)` : member.name }),
+          el('span', { text: [member.username ? `@${member.username}` : '', memberAdmin ? 'Admin' : 'Member'].filter(Boolean).join(' · ') }),
+        ),
+      ),
+    );
+  }
+  content.push(el('div', { class: 'field' }, el('label', { text: 'Members' }), list));
+  content.push(
+    el(
+      'div',
+      { class: 'info-rows' },
+      infoRow(
+        'lock',
+        'Admin-only posting',
+        admin ? 'You are an admin. You can post messages and add members.' : 'Only admins can post messages in this group.',
+      ),
+      infoRow('key', 'Encrypted per member', 'Each message is encrypted separately for every member. The server sees the group name and member list.'),
+      infoRow('clock', 'Disappears in 1 hour', 'Group messages and files are removed 1 hour after sending.'),
+    ),
+  );
+  const actions = el('div', { class: 'modal-actions' });
+  if (admin) {
+    const addBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('users-plus'), el('span', { text: 'Add members' }));
+    addBtn.addEventListener('click', () => openAddGroupMembersModal(group));
+    actions.append(addBtn);
+  }
+  const leaveBtn = el('button', { class: 'btn btn-danger', type: 'button' }, icon('trash'), el('span', { text: 'Leave group' }));
+  leaveBtn.addEventListener('click', () => {
+    state.vault.groups = state.vault.groups.filter((item) => item.id !== group.id);
+    state.vault.messages = state.vault.messages.filter((message) => message.chatId !== group.id);
+    persistVault();
+    closeModal();
+    closeChat();
+    renderChatList();
+    toast('You left the group on this device.', 'info');
+  });
+  actions.append(leaveBtn, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } }));
+  content.push(actions);
+  openModal(content, 'group-info');
+}
+
+function openAddGroupMembersModal(group) {
+  if (!isGroupAdmin(group)) {
+    toast('Only a group admin can add members.', 'warn');
+    return;
+  }
+  const memberIds = new Set(group.members.map((member) => member.id));
+  const candidates = state.vault.contacts.filter((contact) => !contact.blocked && !contact.request && !memberIds.has(contact.id));
+  if (!candidates.length) {
+    toast('All accepted contacts are already in this group.', 'info');
+    return;
+  }
+  const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const list = el('div', { class: 'call-pick-list' });
+  const boxes = [];
+  for (const contact of candidates) {
+    const box = el('input', { type: 'checkbox', value: contact.id });
+    boxes.push(box);
+    list.append(
+      el(
+        'label',
+        { class: 'check-row call-pick-row' },
+        box,
+        el(
+          'span',
+          { class: 'call-pick-person' },
+          el('strong', { text: contact.name }),
+          el('span', { class: 'field-hint', text: contact.username ? `@${contact.username}` : '' }),
+        ),
+      ),
+    );
+  }
+  const addBtn = el('button', { class: 'btn btn-primary', type: 'submit' }, icon('users-plus'), el('span', { text: 'Add to group' }));
+  const form = el(
+    'form',
+    { class: 'modal-form', attrs: { novalidate: true } },
+    el('p', { class: 'field-hint', text: 'New members can read new messages. Only admins can post.' }),
+    list,
+    errorBox,
+    el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Cancel', on: { click: closeModal } }), addBtn),
+  );
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (addBtn.getAttribute('aria-busy') === 'true') return;
+    hideError(errorBox);
+    const selected = boxes.filter((box) => box.checked).map((box) => box.value);
+    if (!selected.length) {
+      showError(errorBox, 'Choose at least one contact.');
+      return;
+    }
+    setBusy(addBtn, true, 'Adding…');
+    try {
+      const data = await apiFetch(`/api/groups/${encodeURIComponent(group.id)}/members`, { method: 'POST', body: { members: selected } });
+      const chosen = candidates.filter((contact) => selected.includes(contact.id));
+      for (const contact of chosen) {
+        if (!group.members.some((member) => member.id === contact.id)) {
+          group.members.push({ id: contact.id, name: contact.name, username: contact.username || '', publicBundle: contact.publicBundle });
+        }
+      }
+      if (Array.isArray(data?.group?.members)) {
+        for (const id of data.group.members) {
+          if (group.members.some((member) => member.id === id)) continue;
+          try {
+            const bundle = await apiFetch(`/api/users/${encodeURIComponent(id)}/bundle`);
+            const name = sanitizeDisplayName(bundle.username) || 'Member';
+            group.members.push({ id, name, username: name, publicBundle: normalizeBundle(bundle.publicBundle) });
+          } catch {
+            /* skip missing account */
+          }
+        }
+      }
+      persistVault();
+      renderChatList();
+      if (state.activeChatId === group.id) renderChatView(false);
+      closeModal();
+      toast('Members added.', 'success');
+    } catch (error) {
+      showError(errorBox, error.message || 'Members could not be added.');
+      setBusy(addBtn, false, 'Add to group');
+    }
+  });
+  openModal([modalHeader('Add members', group.name), form], 'group-add');
+}
+
+// ---------- Call links ----------
+
+function captureCallLinkFromUrl() {
+  try {
+    const url = new URL(location.href);
+    const id = url.searchParams.get('call');
+    if (id && GROUP_ID_RE.test(id)) {
+      state.pendingCallLink = id;
+      url.searchParams.delete('call');
+      history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function maybeJoinPendingCallLink() {
+  if (!state.pendingCallLink) return;
+  if (state.screen !== 'app' || !state.vault || !state.wsReady) return;
+  const id = state.pendingCallLink;
+  state.pendingCallLink = null;
+  if (state.call) {
+    toast('You are already in a call.', 'info');
+    return;
+  }
+  sendWs({ type: 'call', callId: id, kind: 'link-join' });
+}
+
+function callLinkUrl(callSession) {
+  return `${location.origin}${location.pathname}?call=${callSession.id}`;
+}
+
+function callLinkNode(callSession) {
+  if (!callSession.link) return null;
+  const link = callLinkUrl(callSession);
+  const copy = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('link'), el('span', { text: 'Copy link' }));
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast('Call link copied. Anyone signed in to Cipher can join while this call is active.', 'success', 4200);
+    } catch {
+      toast('Could not copy the link. Copy it from the address bar.', 'warn');
+    }
+  });
+  return el('div', { class: 'call-link-box' }, el('strong', { text: 'Call link' }), el('span', { class: 'call-link-url', text: link }), copy);
+}
+
+function openAddCallPeopleModal(callSession) {
+  if (!state.vault) return;
+  const contacts = state.vault.contacts.filter(
+    (contact) => !contact.blocked && !contact.request && !callSession.participants.has(contact.id) && contact.id !== state.vault.profile.id,
+  );
+  if (!contacts.length) {
+    toast('All accepted contacts are already in this call or invited.', 'info');
+    return;
+  }
+  const room = MAX_GROUP_PEOPLE - callSession.participants.size;
+  if (room <= 0) {
+    toast('This call already has 32 people.', 'info');
+    return;
+  }
+  const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const list = el('div', { class: 'call-pick-list' });
+  const boxes = [];
+  for (const contact of contacts) {
+    const box = el('input', { type: 'checkbox', value: contact.id });
+    box.addEventListener('change', () => {
+      const selected = boxes.filter((item) => item.checked).length;
+      for (const item of boxes) if (!item.checked) item.disabled = selected >= room;
+    });
+    boxes.push(box);
+    const online = state.online.has(contact.id) ? 'online' : 'offline or status hidden';
+    list.append(
+      el(
+        'label',
+        { class: 'check-row call-pick-row' },
+        box,
+        el(
+          'span',
+          { class: 'call-pick-person' },
+          el('strong', { text: contact.name }),
+          el('span', { class: 'field-hint', text: contact.username ? `@${contact.username} · ${online}` : online }),
+        ),
+      ),
+    );
+  }
+  const addBtn = el('button', { class: 'btn btn-primary', type: 'submit' }, icon('users-plus'), el('span', { text: 'Add to call' }));
+  const form = el(
+    'form',
+    { class: 'modal-form', attrs: { novalidate: true } },
+    el('p', { class: 'field-hint', text: 'Choose contacts to invite to this call. They must be online. Up to 32 people can join.' }),
+    list,
+    errorBox,
+    el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Cancel', on: { click: closeModal } }), addBtn),
+  );
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    hideError(errorBox);
+    const selected = boxes.filter((box) => box.checked).map((box) => box.value).slice(0, room);
+    if (!selected.length) {
+      showError(errorBox, 'Choose at least one contact.');
+      return;
+    }
+    if (!sendCallSignal(callSession, 'invite-add', { participants: selected })) {
+      showError(errorBox, 'Not connected. Try again.');
+      return;
+    }
+    for (const id of selected) {
+      callSession.participants.add(id);
+      callSession.invitees.add(id);
+    }
+    closeModal();
+    renderCallOverlay();
+    toast('Invites sent.', 'success');
+  });
+  openModal([modalHeader('Add people to call', `${callSession.participants.size} people in this call`), form], 'call-add');
+}
+
+// ---------- 24-hour status media ----------
+
+function statusTimeLeft(media) {
+  if (!media || !Number.isFinite(media.createdAt)) return '';
+  const left = media.createdAt + STATUS_TTL_MS - Date.now();
+  if (left <= 0) return '';
+  const hours = Math.floor(left / 3600000);
+  const mins = Math.max(1, Math.round((left % 3600000) / 60000));
+  return hours >= 1 ? `${hours}h ${mins}m left` : `${mins}m left`;
+}
+
+function statusMediaNode(media) {
+  if (!media || !media.data) return null;
+  const box = el('div', { class: 'status-media-box' });
+  if (media.kind === 'video') {
+    box.append(el('video', { class: 'status-media', src: media.data, controls: true, attrs: { playsinline: true } }));
+  } else {
+    box.append(el('img', { class: 'status-media', src: media.data, alt: media.caption || 'Status photo' }));
+  }
+  if (media.caption) box.append(el('p', { class: 'status-media-caption', text: media.caption }));
+  box.append(el('p', { class: 'field-hint', text: `Status · ${statusTimeLeft(media) || 'expires soon'}` }));
+  return box;
+}
+
+async function prepareStatusMedia(file) {
+  if (!file) return null;
+  const type = String(file.type || '');
+  const allowedImage = ['image/png', 'image/jpeg', 'image/webp'].includes(type);
+  const allowedVideo = ['video/mp4', 'video/webm'].includes(type);
+  if (!allowedImage && !allowedVideo) throw new Error('Choose a PNG, JPEG, or WebP photo, or an MP4 or WebM video.');
+  if (allowedVideo && file.size > 4 * 1024 * 1024) throw new Error('Status videos must be 4 MB or smaller. Use a short clip.');
+  if (allowedImage) {
+    let source;
+    let width;
+    let height;
+    try {
+      source = await createImageBitmap(file);
+      width = source.width;
+      height = source.height;
+    } catch {
+      throw new Error('This image could not be read.');
+    }
+    const scale = Math.min(1, 1280 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('This browser cannot resize the picture.');
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    if (typeof source.close === 'function') source.close();
+    let data = '';
+    for (const quality of [0.85, 0.7, 0.55, 0.4]) {
+      data = canvas.toDataURL('image/jpeg', quality);
+      if (data.length <= 1_600_000) break;
+    }
+    if (data.length > 6_000_000) throw new Error('This picture is too large. Choose a smaller one.');
+    return { kind: 'photo', mime: 'image/jpeg', data, caption: '', createdAt: Date.now() };
+  }
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('The video could not be read.'));
+    reader.readAsDataURL(file);
+  });
+  if (!data.startsWith(`data:${type};base64,`) || data.length > 6_000_000) throw new Error('This video is too large or not valid.');
+  return { kind: 'video', mime: type, data, caption: '', createdAt: Date.now() };
+}
+
+// ---------- AI tools (optional, user-supplied provider) ----------
+
+function readAiConfig() {
+  try {
+    const raw = JSON.parse(storageGet(AI_KEY) || 'null');
+    if (!raw || typeof raw !== 'object') return { url: '', key: '', model: '' };
+    return { url: String(raw.url || ''), key: String(raw.key || ''), model: String(raw.model || '') };
+  } catch {
+    return { url: '', key: '', model: '' };
+  }
+}
+
+function writeAiConfig(cfg) {
+  if (!cfg.url && !cfg.key && !cfg.model) storageRemove(AI_KEY);
+  else storageSet(AI_KEY, JSON.stringify(cfg));
+}
+
+function aiReady(cfg = readAiConfig()) {
+  return Boolean(cfg.url && cfg.key && cfg.model);
+}
+
+async function askAi(messages, cfg = readAiConfig()) {
+  if (!aiReady(cfg)) throw new Error('AI tools are off. Add an AI address, key, and model in Settings.');
+  const url = `${cfg.url.replace(/\/+$/, '')}/chat/completions`;
+  if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/i.test(url)) {
+    throw new Error('The AI address must start with https://');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
+      body: JSON.stringify({ model: cfg.model, messages, max_tokens: 350, temperature: 0.4 }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`The AI service refused the request (${response.status}). Check your key and model.`);
+    const data = await response.json();
+    const text = data?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('The AI service sent no text.');
+    return text.trim();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function openAiToolsModal() {
+  const info = getChatInfo(state.activeChatId);
+  if (!info || state.screen !== 'app') return;
+  const cfg = readAiConfig();
+  const resultBox = el('div', { class: 'ai-result' });
+  const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const content = [modalHeader('AI tools', 'Optional help for your writing. Cipher sends text only when you press a button.')];
+  if (!aiReady(cfg)) {
+    content.push(el('p', { class: 'confirm-copy', text: 'AI tools are off. Add an OpenAI-compatible address, API key, and model in Settings. Cipher has no built-in AI service.' }));
+    const openBtn = el('button', { class: 'btn btn-primary', type: 'button' }, icon('sliders'), el('span', { text: 'Open AI settings' }));
+    openBtn.addEventListener('click', () => {
+      closeModal();
+      openSettingsModal();
+      setTimeout(() => document.getElementById('settings-ai-url')?.focus(), 80);
+    });
+    content.push(el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } }), openBtn));
+    openModal(content, 'ai');
+    return;
+  }
+  content.push(el('p', { class: 'field-hint', text: `Provider: ${cfg.model} at ${cfg.url}. The text you pick is sent to that provider. Do not use it for secrets.` }));
+  const actions = el('div', { class: 'action-list' });
+  const run = async (label, messages, place, trigger) => {
+    hideError(errorBox);
+    clearNode(resultBox);
+    for (const button of actions.querySelectorAll('button')) button.disabled = true;
+    if (trigger) setBusy(trigger, true, label);
+    resultBox.append(el('p', { class: 'field-hint', text: 'Thinking…' }));
+    try {
+      const text = await askAi(messages, cfg);
+      clearNode(resultBox);
+      if (place === 'composer') {
+        dom.messageInput.value = text;
+        autoGrowInput();
+        updateSendButton();
+        closeModal();
+        dom.messageInput.focus();
+        toast('AI text placed in the message box. Review it before you send.', 'info', 3600);
+      } else {
+        const suggestions = text
+          .split(/\n+/)
+          .map((line) => line.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').trim())
+          .filter(Boolean)
+          .slice(0, 3);
+        for (const suggestion of suggestions) {
+          const button = el('button', { class: 'btn btn-secondary action-btn', type: 'button', text: suggestion });
+          button.addEventListener('click', () => {
+            dom.messageInput.value = suggestion;
+            autoGrowInput();
+            updateSendButton();
+            closeModal();
+            dom.messageInput.focus();
+          });
+          resultBox.append(button);
+        }
+        if (!suggestions.length) resultBox.append(el('p', { class: 'field-hint', text: 'No suggestions. Try again.' }));
+      }
+    } catch (error) {
+      clearNode(resultBox);
+      showError(errorBox, error.message || 'The AI request failed.');
+    } finally {
+      for (const button of actions.querySelectorAll('button')) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
+    }
+  };
+  const addTool = (label, prompt) => {
+    const button = el('button', { class: 'btn btn-secondary action-btn', type: 'button' }, icon('sparkle'), el('span', { text: label }));
+    button.addEventListener('click', () => {
+      const draft = dom.messageInput.value.trim();
+      if (!draft) {
+        showError(errorBox, 'Type a draft message first.');
+        return;
+      }
+      void run(
+        label,
+        [
+          { role: 'system', content: 'You help write short chat messages. Reply with the message text only.' },
+          { role: 'user', content: prompt.replace('{text}', draft) },
+        ],
+        'composer',
+        button,
+      );
+    });
+    actions.append(button);
+  };
+  addTool('Improve my message', 'Rewrite this chat message so it is clear and natural. Keep the meaning and the language. Reply with the message only: {text}');
+  addTool('Make it shorter', 'Make this chat message shorter. Keep the meaning. Reply with the message only: {text}');
+  addTool('Make it friendlier', 'Rewrite this chat message in a friendly tone. Keep the meaning. Reply with the message only: {text}');
+  const suggestBtn = el('button', { class: 'btn btn-secondary action-btn', type: 'button' }, icon('sparkle'), el('span', { text: 'Suggest 3 replies' }));
+  suggestBtn.addEventListener('click', () => {
+    const messages = getMessages(info.id)
+      .filter((message) => message.kind === 'text' && typeof message.text === 'string')
+      .slice(-4);
+    const context = messages.length
+      ? messages.map((message) => `${message.from === state.vault.profile.id ? 'Me' : 'Them'}: ${message.text}`).join('\n')
+      : dom.messageInput.value.trim() || '(no messages yet)';
+    void run(
+      'Suggest 3 replies',
+      [
+        { role: 'system', content: 'You suggest short chat replies. Reply with three short lines, one reply per line. No numbering.' },
+        { role: 'user', content: `Suggest replies to this conversation:\n${context}` },
+      ],
+      'suggest',
+      suggestBtn,
+    );
+  });
+  actions.append(suggestBtn);
+  content.push(
+    el('p', {
+      class: 'field-hint',
+      text: 'Draft help uses the text in your message box. Reply suggestions use up to the last 4 text messages in this chat. The text is sent to your AI provider only when you press a button.',
+    }),
+    actions,
+    errorBox,
+    resultBox,
+  );
+  content.push(el('div', { class: 'modal-actions' }, el('button', { class: 'btn btn-secondary', type: 'button', text: 'Close', on: { click: closeModal } })));
+  openModal(content, 'ai');
+  resetIdle();
+}
+
+async function touchUpComposerImage(mode) {
+  const file = state.composerFile;
+  if (!file || !file.mime?.startsWith('image/')) return;
+  try {
+    const img = new Image();
+    img.src = file.data;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      toast('This browser cannot edit images.', 'warn');
+      return;
+    }
+    const filters = {
+      enhance: 'contrast(1.12) saturate(1.15) brightness(1.05)',
+      bw: 'grayscale(1) contrast(1.1)',
+      warm: 'sepia(0.25) saturate(1.25) brightness(1.04)',
+    };
+    ctx.filter = filters[mode] || 'none';
+    ctx.drawImage(img, 0, 0);
+    const data = canvas.toDataURL('image/jpeg', 0.9);
+    const bytes = b64ToBytes(data.split(',')[1] || '');
+    file.data = data;
+    file.mime = 'image/jpeg';
+    file.size = bytes.length;
+    file.name = sanitizeFilename((file.name || 'photo').replace(/\.[a-z0-9]+$/i, '') + '.jpg');
+    renderSafeFilePreview();
+    updateSendButton();
+    toast('Photo touch-up applied on your device.', 'success', 2400);
+  } catch {
+    toast('The photo could not be touched up.', 'warn');
+  }
 }
 
 // ---------- Message actions, replies, edits, reactions, stars, pins ----------
@@ -3057,20 +3878,23 @@ function openMessageActions(message) {
   const mine = fresh.from === state.vault.profile.id;
   const age = Date.now() - fresh.sentAt;
   const selfChat = isSelfChat(fresh.chatId);
+  const groupChat = Boolean(getGroup(fresh.chatId));
   const content = [modalHeader('Message actions')];
-  const picker = el('div', { class: 'reaction-picker' });
-  for (const emoji of REACTION_EMOJIS) {
-    picker.append(
-      el('button', {
-        class: 'reaction-option',
-        type: 'button',
-        text: emoji,
-        attrs: { 'aria-label': `React with ${emoji}` },
-        on: { click: () => toggleReaction(fresh.chatId, fresh.id, emoji) },
-      }),
-    );
+  if (!groupChat) {
+    const picker = el('div', { class: 'reaction-picker' });
+    for (const emoji of REACTION_EMOJIS) {
+      picker.append(
+        el('button', {
+          class: 'reaction-option',
+          type: 'button',
+          text: emoji,
+          attrs: { 'aria-label': `React with ${emoji}` },
+          on: { click: () => toggleReaction(fresh.chatId, fresh.id, emoji) },
+        }),
+      );
+    }
+    content.push(el('p', { class: 'field-hint', text: 'React with an emoji' }), picker);
   }
-  content.push(el('p', { class: 'field-hint', text: 'React with an emoji' }), picker);
   const list = el('div', { class: 'action-list' });
   const addAction = (iconName, label, handler, options = {}) => {
     const button = el(
@@ -3109,8 +3933,8 @@ function openMessageActions(message) {
       closeModal();
     });
   }
-  if (mine && fresh.kind === 'text' && age <= EDIT_WINDOW_MS) addAction('edit', 'Edit message', () => beginEditMessage(fresh));
-  if (mine && !selfChat && age <= DELETE_WINDOW_MS) {
+  if (!groupChat && mine && fresh.kind === 'text' && age <= EDIT_WINDOW_MS) addAction('edit', 'Edit message', () => beginEditMessage(fresh));
+  if (!groupChat && mine && !selfChat && age <= DELETE_WINDOW_MS) {
     addAction('trash', 'Delete for everyone', () => deleteMessage(fresh, true), { danger: true });
   } else {
     addAction('trash', 'Delete from this device', () => deleteMessage(fresh, false), { danger: true });
@@ -3641,6 +4465,11 @@ async function checkFriendStatus(chatId, resultEl = null, button = null) {
     current.statusVisible = data.statusVisible !== false;
     current.statusText = current.statusVisible ? cleanStatusValue(data.statusText) : '';
     current.statusCheckedAt = Number(data.checkedAt) || Date.now();
+    if (current.statusVisible && data.statusMedia && typeof data.statusMedia.data === 'string') {
+      state.friendStatusMedia.set(chatId, data.statusMedia);
+    } else {
+      state.friendStatusMedia.delete(chatId);
+    }
     if (current.statusVisible && data.online) state.online.add(chatId);
     else state.online.delete(chatId);
     persistVault();
@@ -3663,6 +4492,10 @@ function openContactModal() {
   if (!state.vault) return;
   const chat = getChatInfo(state.activeChatId);
   if (!chat) return;
+  if (chat.group) {
+    openGroupInfoModal(chat);
+    return;
+  }
 
   const codeEl = el('div', { class: 'safety-code', text: 'Calculating…' });
   const chip = el(
@@ -3700,8 +4533,16 @@ function openContactModal() {
       icon('refresh'),
       el('span', { text: 'Check status' }),
     );
-    checkBtn.addEventListener('click', () => {
-      void checkFriendStatus(chat.id, statusResult, checkBtn);
+    const friendMediaBox = el('div', { class: 'friend-status-media' });
+    const paintFriendMedia = () => {
+      clearNode(friendMediaBox);
+      const node = statusMediaNode(state.friendStatusMedia.get(chat.id));
+      if (node) friendMediaBox.append(node);
+    };
+    paintFriendMedia();
+    checkBtn.addEventListener('click', async () => {
+      await checkFriendStatus(chat.id, statusResult, checkBtn);
+      paintFriendMedia();
     });
     content.push(
       el(
@@ -3709,6 +4550,7 @@ function openContactModal() {
         { class: 'friend-status-box' },
         el('div', { class: 'safety-label' }, icon('user'), el('span', { text: 'Friend status' })),
         statusResult,
+        friendMediaBox,
         el('div', { class: 'friend-status-actions' }, checkBtn),
       ),
       el(
@@ -4023,12 +4865,91 @@ function openSettingsModal() {
     }),
   );
 
+  let pendingStatusMedia; // undefined: keep server value, null: remove, object: set
+  const statusMediaPreview = el('div', { class: 'status-media-preview' });
+  const statusMediaCaption = el('input', { id: 'settings-status-caption', type: 'text', maxLength: 100, placeholder: 'Caption (optional)', autocomplete: 'off' });
+  const statusMediaInput = el('input', {
+    type: 'file',
+    accept: 'image/png,image/jpeg,image/webp,video/mp4,video/webm',
+    class: 'visually-hidden',
+    attrs: { 'aria-hidden': 'true', tabindex: '-1' },
+  });
+  const statusError = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const pickStatusBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('camera'), el('span', { text: 'Choose photo or video' }));
+  pickStatusBtn.addEventListener('click', () => statusMediaInput.click());
+  const removeStatusBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('trash'), el('span', { text: 'Remove status' }));
+  removeStatusBtn.addEventListener('click', () => {
+    pendingStatusMedia = null;
+    clearNode(statusMediaPreview);
+    statusMediaPreview.append(el('p', { class: 'field-hint', text: 'Status media will be removed when you select Save profile.' }));
+    hideError(statusError);
+  });
+  const paintStatusMedia = () => {
+    clearNode(statusMediaPreview);
+    const media = pendingStatusMedia === undefined ? state.ownStatusMedia : pendingStatusMedia;
+    if (!media) {
+      statusMediaPreview.append(el('p', { class: 'field-hint', text: 'No photo or video status yet.' }));
+      return;
+    }
+    const node = statusMediaNode(media);
+    if (node) statusMediaPreview.append(node);
+  };
+  const loadOwnStatus = async () => {
+    try {
+      if (!state.session?.token) return;
+      const data = await apiFetch('/api/profile', { token: state.session.token });
+      state.ownStatusMedia = data?.statusMedia || null;
+      if (pendingStatusMedia === undefined) paintStatusMedia();
+    } catch {
+      /* ignore */
+    }
+  };
+  statusMediaInput.addEventListener('change', async () => {
+    const file = statusMediaInput.files?.[0];
+    statusMediaInput.value = '';
+    if (!file) return;
+    hideError(statusError);
+    try {
+      const media = await prepareStatusMedia(file);
+      pendingStatusMedia = media;
+      statusMediaCaption.value = media.caption || '';
+      paintStatusMedia();
+      toast('Status media ready. Select Save profile to post it.', 'info', 3000);
+    } catch (error) {
+      showError(statusError, error.message || 'This file could not be used.');
+    }
+  });
+  statusMediaCaption.addEventListener('input', () => {
+    const media = pendingStatusMedia === undefined ? state.ownStatusMedia : pendingStatusMedia;
+    if (!media) return;
+    const next = { ...media, caption: statusMediaCaption.value };
+    state.ownStatusMedia = next;
+    pendingStatusMedia = next;
+  });
+  paintStatusMedia();
+  void loadOwnStatus();
+  const statusMediaField = el(
+    'div',
+    { class: 'field' },
+    el('label', { text: 'Photo or video status (24 hours)' }),
+    statusMediaPreview,
+    el('div', { class: 'profile-picture-actions' }, pickStatusBtn, removeStatusBtn, statusMediaInput),
+    el('label', { htmlFor: 'settings-status-caption', text: 'Caption' }),
+    statusMediaCaption,
+    el('p', {
+      class: 'field-hint',
+      text: 'Photo or video status expires 24 hours after posting. People who can see your status can open it. The server stores this media so contacts can load it — it is not end-to-end encrypted.',
+    }),
+    statusError,
+  );
+
   const saveProfileBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'submit' }, icon('check'), el('span', { text: 'Save profile' }));
   const profileForm = el(
     'form',
     { class: 'modal-form profile-form', attrs: { novalidate: true } },
     pictureRow,
     statusField,
+    statusMediaField,
     privacyField,
     allowedBox,
     profileError,
@@ -4048,6 +4969,7 @@ function openSettingsModal() {
           statusText: statusInput.value,
           statusPrivacy: privacySelect.value,
           statusAllowed,
+          ...(pendingStatusMedia !== undefined ? { statusMedia: pendingStatusMedia } : {}),
         },
       });
       if (!state.vault) return;
@@ -4056,6 +4978,7 @@ function openSettingsModal() {
       p.statusText = cleanStatusValue(data.statusText);
       p.statusPrivacy = ['everyone', 'selected', 'nobody'].includes(data.statusPrivacy) ? data.statusPrivacy : 'everyone';
       p.statusAllowed = Array.isArray(data.statusAllowed) ? data.statusAllowed : [];
+      if (data.statusMedia !== undefined) state.ownStatusMedia = data.statusMedia || null;
       await persistVault();
       renderProfile();
       renderChatList();
@@ -4470,6 +5393,62 @@ function openSettingsModal() {
     infoRow('clock', 'Edit and delete limits', 'You can edit a text message for 15 minutes after you send it. You can delete it for everyone for 1 hour after you send it.'),
   );
 
+  const aiCfg = readAiConfig();
+  const aiUrlInput = el('input', { id: 'settings-ai-url', type: 'url', placeholder: 'https://api.openai.com/v1', value: aiCfg.url, autocomplete: 'off' });
+  const aiModelInput = el('input', { id: 'settings-ai-model', type: 'text', placeholder: 'gpt-4o-mini', value: aiCfg.model, autocomplete: 'off' });
+  const aiKeyInput = el('input', { id: 'settings-ai-key', type: 'password', placeholder: 'Paste your API key', value: aiCfg.key, autocomplete: 'off' });
+  const aiMsg = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
+  const saveAiBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'submit' }, icon('check'), el('span', { text: 'Save AI settings' }));
+  const clearAiBtn = el('button', { class: 'btn btn-secondary btn-xs', type: 'button' }, icon('trash'), el('span', { text: 'Turn off AI tools' }));
+  const aiForm = el(
+    'form',
+    { class: 'modal-form', attrs: { novalidate: true } },
+    el('div', { class: 'field' }, el('label', { htmlFor: 'settings-ai-url', text: 'AI address' }), el('div', { class: 'input-wrap' }, aiUrlInput)),
+    el('div', { class: 'field' }, el('label', { htmlFor: 'settings-ai-model', text: 'Model' }), el('div', { class: 'input-wrap' }, aiModelInput)),
+    el('div', { class: 'field' }, el('label', { htmlFor: 'settings-ai-key', text: 'API key' }), el('div', { class: 'input-wrap' }, aiKeyInput)),
+    el('p', {
+      class: 'field-hint',
+      text: 'Cipher has no AI service of its own. Use any OpenAI-compatible chat completions address. The key is saved only in this browser. The text you pick in AI tools is sent to that provider.',
+    }),
+    aiMsg,
+    el('div', { class: 'modal-actions' }, clearAiBtn, saveAiBtn),
+  );
+  aiForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    hideError(aiMsg);
+    const url = aiUrlInput.value.trim();
+    const model = aiModelInput.value.trim();
+    const key = aiKeyInput.value.trim();
+    if (!url || !model || !key) {
+      showError(aiMsg, 'Fill the AI address, model, and API key. Or select Turn off AI tools.');
+      return;
+    }
+    if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/i.test(url)) {
+      showError(aiMsg, 'Use an https:// address (http is allowed only for localhost).');
+      return;
+    }
+    writeAiConfig({ url: url.replace(/\/+$/, ''), model, key });
+    toast('AI settings saved in this browser.', 'success');
+    closeModal();
+  });
+  clearAiBtn.addEventListener('click', () => {
+    writeAiConfig({ url: '', key: '', model: '' });
+    aiUrlInput.value = '';
+    aiModelInput.value = '';
+    aiKeyInput.value = '';
+    toast('AI tools are off.', 'info');
+  });
+  const aiSection = el(
+    'div',
+    { class: 'settings-section' },
+    el('div', { class: 'settings-title' }, icon('sparkle'), el('span', { text: 'AI tools (optional)' })),
+    el('p', {
+      class: 'field-hint',
+      text: 'When on, the sparkle button in a chat opens writing help and reply suggestions. Cipher never sends chats to AI by itself. Anything you send goes to the provider you choose here.',
+    }),
+    aiForm,
+  );
+
   const securityRows = el(
     'div',
     { class: 'info-rows' },
@@ -4508,7 +5487,7 @@ function openSettingsModal() {
   );
 
   openModal(
-    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, privacySection, networkSection, guideSection, security, danger],
+    [modalHeader('Settings & security', 'Your vault, your keys, your rules.'), profileSection, filesSection, privacySection, aiSection, networkSection, guideSection, security, danger],
     'settings',
   );
 }
@@ -4647,6 +5626,7 @@ function handleWsReady() {
   watchContacts();
   sendReadReceiptsForActiveChat();
   resendUndelivered();
+  maybeJoinPendingCallLink();
   if (reconnected) toast('Connected again. End-to-end encryption is active.', 'success', 2600);
 }
 
@@ -4671,6 +5651,10 @@ function handleWsError(message) {
     return;
   }
   if (message.code === 'rate_limited') return;
+  if (message.code === 'invite_failed') {
+    toast(message.message || 'Could not invite that person.', 'warn', 4200);
+    return;
+  }
   toast(message.message || 'A message could not be sent.', 'error');
 }
 
@@ -4775,9 +5759,33 @@ async function processIncomingEnvelope(envelope) {
     return;
   }
 
-  contact = getContact(envelope.from);
-  if (contact?.blocked) return;
-  if (!contact) {
+  let group = null;
+  let groupMsgId = null;
+  if (payload && typeof payload.groupId === 'string' && GROUP_ID_RE.test(payload.groupId)) {
+    const found = getGroup(payload.groupId) || (await fetchGroupFromServer(payload.groupId));
+    if (!found || !state.vault) return;
+    if (!found.members.some((member) => member.id === envelope.from)) return;
+    if (found.adminOnly !== false && !found.admins.includes(envelope.from)) {
+      if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
+      return;
+    }
+    if (payload.kind !== 'text' && payload.kind !== 'file') {
+      if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
+      return;
+    }
+    groupMsgId = typeof payload.msgId === 'string' && GROUP_ID_RE.test(payload.msgId) ? payload.msgId : envelope.id;
+    if (state.vault.messages.some((message) => message.id === groupMsgId)) {
+      if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
+      return;
+    }
+    group = found;
+  }
+
+  if (!group) {
+    contact = getContact(envelope.from);
+    if (contact?.blocked) return;
+  }
+  if (!group && !contact) {
     const payloadName = sanitizeDisplayName(payload?.senderName) || '';
     const username = senderAccountName || payloadName || 'New sender';
     const senderName = payloadName || username;
@@ -4793,11 +5801,11 @@ async function processIncomingEnvelope(envelope) {
       addedAt: Date.now(),
     };
     state.vault.contacts.push(contact);
-  } else if (!contact.username) {
+  } else if (!group && contact && !contact.username) {
     contact.username = sanitizeDisplayName(payload?.senderName) || '';
   }
 
-  if (payload && (payload.kind === 'edit' || payload.kind === 'delete' || payload.kind === 'reaction')) {
+  if (!group && payload && (payload.kind === 'edit' || payload.kind === 'delete' || payload.kind === 'reaction')) {
     applyControl(envelope, contact, payload);
     if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: envelope.from });
     return;
@@ -4887,25 +5895,31 @@ async function processIncomingEnvelope(envelope) {
   ) {
     message.replyTo = {
       id: payload.replyTo.id.slice(0, 64),
-      fromName: sanitizeDisplayName(payload.replyTo.fromName) || contact.name || 'Contact',
+      fromName: sanitizeDisplayName(payload.replyTo.fromName) || contact?.name || 'Contact',
       text: payload.replyTo.text.slice(0, 160),
     };
+  }
+
+  if (group) {
+    message.id = groupMsgId;
+    message.chatId = group.id;
+    message.to = group.id;
   }
 
   state.vault.messages.push(message);
   pruneMessages();
   persistVault();
-  if (state.wsReady) sendWs({ type: 'delivery_ack', id: message.id, from: message.from });
+  if (state.wsReady) sendWs({ type: 'delivery_ack', id: envelope.id, from: message.from });
 
-  const active = state.activeChatId === envelope.from && document.visibilityState !== 'hidden';
+  const active = state.activeChatId === message.chatId && document.visibilityState !== 'hidden';
   if (active) {
     message.read = true;
     persistVault();
-    if (!contact.request) sendReadReceipts(envelope.from, [message.id]);
+    if (!group && !contact?.request) sendReadReceipts(envelope.from, [message.id]);
   }
   renderChatList();
-  if (state.activeChatId === envelope.from) renderChatView(true);
-  else if (contact.request) toast(`New message request from ${contact.name}.`, 'info', 3200);
+  if (state.activeChatId === message.chatId) renderChatView(true);
+  else if (!group && contact?.request) toast(`New message request from ${contact.name}.`, 'info', 3200);
 }
 
 // ---------- Encrypted audio calls (WebRTC DTLS-SRTP, peer-to-peer) ----------
@@ -4935,7 +5949,169 @@ function callPeerInfo(peerId) {
 function sendCallSignal(callSession, kind, extra = {}) {
   const signal = { type: 'call', callId: callSession.id, kind, ...extra };
   if (!signal.to && callSession.mode !== 'group') signal.to = callSession.peerId;
-  sendWs(signal);
+  return sendWs(signal);
+}
+
+// ---------- Screen sharing ----------
+
+async function addScreenToPeer(callSession, pc, track, peerId) {
+  if (!pc || pc.signalingState === 'closed') return;
+  try {
+    const sender = pc.addTrack(track, new MediaStream([track]));
+    callSession.screenSenders = callSession.screenSenders || [];
+    callSession.screenSenders.push({ pc, sender });
+    if (pc.signalingState !== 'stable') return;
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (state.call !== callSession) return;
+    if (callSession.mode === 'group') {
+      if (peerId) sendCallSignal(callSession, 'offer', { to: peerId, sdp: pc.localDescription.sdp });
+    } else {
+      sendCallSignal(callSession, 'offer', { sdp: pc.localDescription.sdp });
+    }
+  } catch {
+    /* one peer could not renegotiate */
+  }
+}
+
+async function toggleScreenShare() {
+  const callSession = state.call;
+  if (!callSession) return;
+  if (callSession.screenStream) {
+    stopScreenShare(callSession);
+    return;
+  }
+  if (!navigator.mediaDevices?.getDisplayMedia || typeof RTCPeerConnection === 'undefined') {
+    toast('This browser cannot share the screen.', 'error');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  } catch (error) {
+    if (error?.name !== 'NotAllowedError') toast('Could not start screen sharing.', 'error');
+    return;
+  }
+  if (state.call !== callSession) {
+    for (const track of stream.getTracks()) track.stop();
+    return;
+  }
+  const track = stream.getVideoTracks()[0];
+  if (!track) {
+    for (const item of stream.getTracks()) item.stop();
+    return;
+  }
+  callSession.screenStream = stream;
+  if (callSession.mode === 'group') {
+    for (const [peerId, entry] of callSession.peers) await addScreenToPeer(callSession, entry.pc, track, peerId);
+  } else if (callSession.pc) {
+    await addScreenToPeer(callSession, callSession.pc, track, null);
+  }
+  track.addEventListener('ended', () => {
+    if (state.call === callSession) stopScreenShare(callSession);
+  });
+  renderCallOverlay();
+  toast('You are sharing your screen. Everyone in this call can see it.', 'info', 3600);
+}
+
+async function stopScreenShare(callSession) {
+  if (!callSession?.screenStream) return;
+  for (const track of callSession.screenStream.getTracks()) {
+    try {
+      track.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  callSession.screenStream = null;
+  for (const item of callSession.screenSenders || []) {
+    try {
+      item.pc.removeTrack(item.sender);
+    } catch {
+      /* ignore */
+    }
+  }
+  callSession.screenSenders = [];
+  const pcs =
+    callSession.mode === 'group'
+      ? [...callSession.peers.entries()].map(([id, entry]) => [id, entry.pc])
+      : callSession.pc
+        ? [[null, callSession.pc]]
+        : [];
+  for (const [peerId, pc] of pcs) {
+    if (!pc || pc.signalingState !== 'stable') continue;
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (state.call !== callSession) return;
+      if (callSession.mode === 'group') {
+        if (peerId) sendCallSignal(callSession, 'offer', { to: peerId, sdp: pc.localDescription.sdp });
+      } else {
+        sendCallSignal(callSession, 'offer', { sdp: pc.localDescription.sdp });
+      }
+    } catch {
+      /* ignore one peer */
+    }
+  }
+  if (state.call === callSession) renderCallOverlay();
+}
+
+function callScreenNodes(callSession) {
+  const nodes = [];
+  if (callSession.screenStream) {
+    const video = el('video', { class: 'call-screen-video local', autoplay: true, muted: true, attrs: { playsinline: true } });
+    video.srcObject = callSession.screenStream;
+    nodes.push(el('div', { class: 'call-screen-tile' }, video, el('span', { class: 'call-screen-label', text: 'Your screen' })));
+  }
+  if (callSession.mode === 'group') {
+    for (const [id, entry] of callSession.peers || []) {
+      if (!entry.remoteScreen) continue;
+      const video = el('video', { class: 'call-screen-video', autoplay: true, muted: true, attrs: { playsinline: true } });
+      video.srcObject = entry.remoteScreen;
+      nodes.push(
+        el('div', { class: 'call-screen-tile' }, video, el('span', { class: 'call-screen-label', text: `${callPeerInfo(id).name} is sharing` })),
+      );
+    }
+  } else if (callSession.remoteScreen) {
+    const video = el('video', { class: 'call-screen-video', autoplay: true, muted: true, attrs: { playsinline: true } });
+    video.srcObject = callSession.remoteScreen;
+    nodes.push(
+      el(
+        'div',
+        { class: 'call-screen-tile' },
+        video,
+        el('span', { class: 'call-screen-label', text: `${callPeerInfo(callSession.peerId).name} is sharing` }),
+      ),
+    );
+  }
+  return nodes.length ? el('div', { class: 'call-screen-grid' }, nodes) : null;
+}
+
+function callShareButton(callSession) {
+  const sharing = Boolean(callSession.screenStream);
+  const button = el('button', {
+    class: `call-btn small${sharing ? ' active sharing' : ''}`,
+    type: 'button',
+    attrs: { 'aria-label': sharing ? 'Stop sharing screen' : 'Share screen', title: sharing ? 'Stop sharing' : 'Share screen' },
+  });
+  button.append(icon('monitor'));
+  button.addEventListener('click', () => {
+    void toggleScreenShare();
+    resetIdle();
+  });
+  return button;
+}
+
+function callAddPeopleButton(callSession) {
+  if (callSession.mode !== 'group' || !callSession.joined.has(state.vault?.profile.id)) return null;
+  const button = el('button', {
+    class: 'call-btn small',
+    type: 'button',
+    attrs: { 'aria-label': 'Add people to this call', title: 'Add people' },
+  });
+  button.append(icon('users-plus'));
+  button.addEventListener('click', () => openAddCallPeopleModal(callSession));
+  return button;
 }
 
 // ---------- Call recording (consent first, then local capture) ----------
@@ -5173,6 +6349,7 @@ function closePeerEntry(entry) {
       /* ignore */
     }
   }
+  entry.remoteScreen = null;
   if (entry.audioEl) {
     try {
       entry.audioEl.pause();
@@ -5210,6 +6387,18 @@ function cleanupCall(callSession, { signalKind = null } = {}) {
     }
     callSession.localStream = null;
   }
+  if (callSession.screenStream) {
+    for (const track of callSession.screenStream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    callSession.screenStream = null;
+  }
+  callSession.screenSenders = [];
+  callSession.remoteScreen = null;
   if (callSession.peers instanceof Map) {
     for (const entry of callSession.peers.values()) closePeerEntry(entry);
     callSession.peers.clear();
@@ -5300,6 +6489,9 @@ function renderGroupCallOverlay(callSession) {
       actions.append(mute);
       const recordBtn = recordActionButton(callSession);
       if (recordBtn) actions.append(recordBtn);
+      const addPeopleBtn = callAddPeopleButton(callSession);
+      if (addPeopleBtn) actions.append(addPeopleBtn);
+      actions.append(callShareButton(callSession));
     }
     const end = el('button', {
       class: 'call-btn decline',
@@ -5344,6 +6536,8 @@ function renderGroupCallOverlay(callSession) {
   }
 
   const host = callPeerInfo(callSession.hostId);
+  const screenGrid = callScreenNodes(callSession);
+  const linkNode = callLinkNode(callSession);
   const card = el(
     'div',
     { class: 'call-card group-call-card' },
@@ -5355,7 +6549,9 @@ function renderGroupCallOverlay(callSession) {
       class: 'group-call-count',
       text: `${callSession.joined.size} of ${callSession.participants.size} joined · up to ${MAX_GROUP_PEOPLE} people`,
     }),
+    ...(screenGrid ? [screenGrid] : []),
     ...callRecordNodes(callSession),
+    ...(linkNode ? [linkNode] : []),
     list,
     actions,
     el('p', {
@@ -5422,6 +6618,7 @@ function renderCallOverlay() {
       actions.append(mute);
       const recordBtn = recordActionButton(callSession);
       if (recordBtn) actions.append(recordBtn);
+      actions.append(callShareButton(callSession));
     }
     const end = el('button', {
       class: 'call-btn decline',
@@ -5436,6 +6633,7 @@ function renderCallOverlay() {
     actions.append(end);
   }
 
+  const screenGrid = callScreenNodes(callSession);
   const card = el(
     'div',
     { class: 'call-card' },
@@ -5443,6 +6641,7 @@ function renderCallOverlay() {
     el('h2', { class: 'call-name', text: peer.name }),
     statusEl,
     el('div', { class: 'call-enc' }, icon('lock'), el('span', { text: 'End-to-end encrypted' })),
+    ...(screenGrid ? [screenGrid] : []),
     ...callRecordNodes(callSession),
     actions,
     el('p', {
@@ -5482,6 +6681,11 @@ function setupPeerConnection(callSession) {
   pc.ontrack = (event) => {
     if (state.call !== callSession) return;
     const stream = event.streams[0] || new MediaStream([event.track]);
+    if (event.track.kind === 'video') {
+      callSession.remoteScreen = stream;
+      renderCallOverlay();
+      return;
+    }
     callSession.remoteStream = stream;
     dom.remoteAudio.srcObject = stream;
     dom.remoteAudio.play().catch(() => {});
@@ -5506,9 +6710,12 @@ function setupPeerConnection(callSession) {
 function ensureGroupPeer(callSession, peerId) {
   if (callSession.peers.has(peerId)) return callSession.peers.get(peerId);
   const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
-  const entry = { pc, pendingCandidates: [], connected: false, audioEl: null };
+  const entry = { pc, pendingCandidates: [], connected: false, audioEl: null, remoteScreen: null };
   callSession.peers.set(peerId, entry);
   for (const track of callSession.localStream?.getTracks() || []) pc.addTrack(track, callSession.localStream);
+  if (callSession.screenStream) {
+    for (const track of callSession.screenStream.getVideoTracks()) pc.addTrack(track, callSession.screenStream);
+  }
   pc.onicecandidate = (event) => {
     if (state.call !== callSession || !event.candidate) return;
     sendCallSignal(callSession, 'ice', { to: peerId, candidate: event.candidate.toJSON() });
@@ -5516,6 +6723,11 @@ function ensureGroupPeer(callSession, peerId) {
   pc.ontrack = (event) => {
     if (state.call !== callSession) return;
     const stream = event.streams[0] || new MediaStream([event.track]);
+    if (event.track.kind === 'video') {
+      entry.remoteScreen = stream;
+      renderCallOverlay();
+      return;
+    }
     entry.remoteStream = stream;
     let audio = entry.audioEl;
     if (!audio) {
@@ -5580,10 +6792,6 @@ function openGroupCallModal() {
     return;
   }
   const contacts = state.vault.contacts.filter((contact) => !contact.blocked && !contact.request);
-  if (!contacts.length) {
-    toast('Add and accept a contact before you start a group call.', 'info', 3600);
-    return;
-  }
   const errorBox = el('div', { class: 'form-error hidden', attrs: { role: 'alert' } });
   const list = el('div', { class: 'call-pick-list' });
   const boxes = [];
@@ -5616,13 +6824,21 @@ function openGroupCallModal() {
     );
   }
   const cancelBtn = el('button', { class: 'btn btn-secondary', type: 'button', text: 'Cancel', on: { click: closeModal } });
+  const linkBtn = el('button', { class: 'btn btn-secondary', type: 'button' }, icon('link'), el('span', { text: 'Create call link' }));
+  linkBtn.addEventListener('click', () => {
+    closeModal();
+    void startGroupCall([], { link: true });
+  });
   const form = el(
     'form',
     { class: 'modal-form', attrs: { novalidate: true } },
-    el('p', { class: 'field-hint call-pick-hint', text: `Choose 1 to ${MAX_GROUP_PEOPLE - 1} accepted contacts. Audio only. Everyone you pick must be online.` }),
+    el('p', {
+      class: 'field-hint call-pick-hint',
+      text: `Choose 1 to ${MAX_GROUP_PEOPLE - 1} accepted contacts, or create a call link that others open to join. Audio and optional screen sharing. People you pick must be online.`,
+    }),
     list,
     errorBox,
-    el('div', { class: 'modal-actions' }, cancelBtn, startBtn),
+    el('div', { class: 'modal-actions' }, cancelBtn, linkBtn, startBtn),
   );
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -5648,7 +6864,7 @@ function openGroupCallModal() {
   resetIdle();
 }
 
-async function startGroupCall(peerIds) {
+async function startGroupCall(peerIds, options = {}) {
   if (state.screen !== 'app' || !state.vault || state.call) return;
   if (!state.wsReady) {
     toast('You are offline. Reconnect before starting a call.', 'warn');
@@ -5659,11 +6875,13 @@ async function startGroupCall(peerIds) {
     return;
   }
   const profile = state.vault.profile;
+  const isLink = options.link === true;
   const ids = [...new Set(peerIds)].filter((id) => typeof id === 'string' && id !== profile.id).slice(0, MAX_GROUP_PEOPLE - 1);
-  if (!ids.length) return;
+  if (!ids.length && !isLink) return;
   const callSession = {
     mode: 'group',
     id: randomId(),
+    link: isLink,
     hostId: profile.id,
     peerId: profile.id,
     direction: 'out',
@@ -5693,17 +6911,21 @@ async function startGroupCall(peerIds) {
     for (const track of callSession.localStream.getTracks()) track.stop();
     return;
   }
-  if (!sendWs({ type: 'call', callId: callSession.id, kind: 'group-offer', participants: ids })) {
+  if (!sendWs({ type: 'call', callId: callSession.id, kind: 'group-offer', participants: ids, ...(isLink ? { link: true } : {}) })) {
     toast('Could not start the group call. Reconnect and try again.', 'warn');
     cleanupCall(callSession);
     return;
   }
-  callSession.timeout = setTimeout(() => {
-    if (state.call === callSession && callSession.joined.size <= 1) {
-      toast('No one answered the group call.', 'info');
-      cleanupCall(callSession, { signalKind: 'end' });
-    }
-  }, 40_000);
+  if (isLink) {
+    toast('Call link ready. Select Copy link to share it.', 'info', 3600);
+  } else {
+    callSession.timeout = setTimeout(() => {
+      if (state.call === callSession && callSession.joined.size <= 1) {
+        toast('No one answered the group call.', 'info');
+        cleanupCall(callSession, { signalKind: 'end' });
+      }
+    }, 40_000);
+  }
   resetIdle();
 }
 
@@ -5850,6 +7072,14 @@ function toggleMute() {
 
 function handleCallUnavailable(message) {
   const callSession = state.call;
+  if (message.reason === 'no_call') {
+    toast('This call link is not active. The call may have ended.', 'info', 4200);
+    return;
+  }
+  if (message.reason === 'full') {
+    toast('This call is full (up to 32 people).', 'info', 4200);
+    return;
+  }
   if (!callSession || callSession.id !== message.callId || callSession.direction !== 'out') return;
   if (callSession.mode === 'group') {
     cleanupCall(callSession);
@@ -5941,6 +7171,7 @@ async function handleCallSignal(message) {
       participants: set,
       joined: new Set(),
       invitees: new Set([...set].filter((id) => id !== message.from && id !== myId)),
+      link: message.link === true,
       peers: new Map(),
       localStream: null,
       startedAt: null,
@@ -5971,6 +7202,20 @@ async function handleCallSignal(message) {
         renderCallOverlay();
       } catch {
         toast('Could not connect to a call participant.', 'error');
+      }
+      return;
+    }
+    // A running 1-to-1 call can renegotiate (for example when screen sharing starts or stops).
+    if (current && current.mode === 'direct' && current.id === message.callId && current.pc && message.from === current.peerId) {
+      try {
+        await current.pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });
+        flushPendingCandidates(current);
+        const answer = await current.pc.createAnswer();
+        await current.pc.setLocalDescription(answer);
+        if (state.call !== current) return;
+        sendCallSignal(current, 'answer', { sdp: current.pc.localDescription.sdp });
+      } catch {
+        toast('Could not update the call.', 'error');
       }
       return;
     }
@@ -6007,6 +7252,19 @@ async function handleCallSignal(message) {
   if (!current || current.id !== message.callId) return;
 
   if (current.mode === 'group') {
+    if (message.kind === 'participants-updated') {
+      if (Array.isArray(message.participants)) {
+        current.participants = new Set(message.participants.filter((id) => typeof id === 'string'));
+      }
+      if (Array.isArray(message.joined)) {
+        current.joined = new Set(message.joined.filter((id) => typeof id === 'string'));
+      }
+      if (myId) current.participants.add(myId);
+      for (const id of current.joined) current.participants.add(id);
+      current.invitees = new Set([...current.participants].filter((id) => id !== myId && !current.joined.has(id)));
+      renderCallOverlay();
+      return;
+    }
     if (message.kind === 'participant-joined') {
       if (Array.isArray(message.joined)) {
         current.joined = new Set(message.joined.filter((id) => typeof id === 'string'));
@@ -6105,7 +7363,7 @@ async function handleCallSignal(message) {
   if (current.peerId !== message.from) return;
 
   if (message.kind === 'answer') {
-    if (current.direction !== 'out' || !current.pc || typeof message.sdp !== 'string' || message.sdp.length < 20) return;
+    if (!current.pc || typeof message.sdp !== 'string' || message.sdp.length < 20) return;
     current.pc
       .setRemoteDescription({ type: 'answer', sdp: message.sdp })
       .then(() => {
@@ -6209,6 +7467,8 @@ function bindEvents() {
   dom.settingsBtn.addEventListener('click', openSettingsModal);
   dom.addContactBtn.addEventListener('click', openAddContactModal);
   dom.emptyAddBtn.addEventListener('click', openAddContactModal);
+  if (dom.newGroupBtn) dom.newGroupBtn.addEventListener('click', openNewGroupModal);
+  if (dom.aiBtn) dom.aiBtn.addEventListener('click', openAiToolsModal);
   dom.lockNowBtn.addEventListener('click', lockNow);
   dom.chatSearch.addEventListener('input', () => {
     state.searchQuery = dom.chatSearch.value;
@@ -6365,6 +7625,7 @@ function boot() {
     blockInsecureConnection();
     return;
   }
+  captureCallLinkFromUrl();
   buildEmojiPanel();
   bindEvents();
   setInterval(lockTick, 200);
