@@ -23,7 +23,12 @@
     busy: false,
     photo: '',
     photoChanged: false,
+    seenRequestIds: new Set(),
+    seenMatchIds: new Set(),
+    pollTimer: null,
   };
+
+  const POLL_MS = 12000;
 
   function h(tag, className, ...children) {
     const node = document.createElement(tag);
@@ -182,12 +187,15 @@
   }
 
   async function signOutLocal() {
+    stopDatingPolling();
     try {
       if (state.token) await api('/api/logout', { method: 'POST' });
     } catch {
       /* session may already be gone */
     }
     state.token = '';
+    state.seenRequestIds = new Set();
+    state.seenMatchIds = new Set();
     sessionStorage.removeItem(TOKEN_KEY);
     state.profile = null;
     state.candidates = [];
@@ -209,6 +217,7 @@
       state.isAdmin = profileData.isAdmin === true;
       state.reviewEnabled = profileData.reviewEnabled === true;
       if (!state.profile) {
+        stopDatingPolling();
         renderProfileForm();
         return;
       }
@@ -216,6 +225,9 @@
       state.candidates = Array.isArray(data.profiles) ? data.profiles : [];
       state.matches = Array.isArray(data.matches) ? data.matches : [];
       state.requests = Array.isArray(data.requests) ? data.requests : [];
+      // Items already shown at load or Refresh do not send a notification.
+      state.seenRequestIds = new Set(state.requests.map((person) => person.id));
+      state.seenMatchIds = new Set(state.matches.map((match) => match.id));
       if (state.isAdmin) {
         try {
           const adminData = await api('/api/dating/admin/profiles');
@@ -227,6 +239,7 @@
         state.adminProfiles = [];
       }
       renderBrowse();
+      startDatingPolling();
     } catch (error) {
       if (error.status === 401) {
         state.token = '';
@@ -564,6 +577,7 @@
     try {
       await api('/api/dating/unmatch', { method: 'POST', body: { targetId } });
       state.matches = state.matches.filter((match) => match.id !== targetId);
+      state.seenMatchIds.delete(targetId);
       state.flash = 'Match removed.';
       state.busy = false;
       renderBrowse();
@@ -667,6 +681,115 @@
     return section;
   }
 
+  // ---------- Open-page alerts for new requests and matches ----------
+
+  function stopDatingPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function startDatingPolling() {
+    stopDatingPolling();
+    state.pollTimer = setInterval(() => {
+      void pollDating();
+    }, POLL_MS);
+  }
+
+  function notifyDating(title, body, tag) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const note = new Notification(title, {
+        body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag,
+      });
+      note.onclick = () => {
+        window.focus();
+        note.close();
+      };
+    } catch {
+      /* Some browsers block notifications here. */
+    }
+  }
+
+  async function alertPermission() {
+    if (typeof Notification === 'undefined' || !globalThis.isSecureContext) {
+      state.flash = 'This browser cannot show notifications here.';
+      renderBrowse();
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission === 'default') {
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        permission = Notification.permission;
+      }
+    }
+    state.flash =
+      permission === 'granted'
+        ? 'Notifications are on for new chat requests and matches while this page is open.'
+        : 'Notifications are blocked. Allow them for this site in the browser settings.';
+    renderBrowse();
+  }
+
+  async function pollDating() {
+    if (!state.token || state.busy || !state.profile || state.pollTimer === null) return;
+    if (document.hidden) return;
+    try {
+      const data = await api('/api/dating/candidates');
+      if (state.pollTimer === null || state.busy || !state.token) return;
+      const requests = Array.isArray(data.requests) ? data.requests : [];
+      const matches = Array.isArray(data.matches) ? data.matches : [];
+      // Forget items that are gone (for example after an unmatch), so a later
+      // new request or new match from that person can notify again.
+      const requestIdsOnServer = new Set(requests.map((person) => person.id));
+      for (const id of [...state.seenRequestIds]) {
+        if (!requestIdsOnServer.has(id)) state.seenRequestIds.delete(id);
+      }
+      const matchIdsOnServer = new Set(matches.map((match) => match.id));
+      for (const id of [...state.seenMatchIds]) {
+        if (!matchIdsOnServer.has(id)) state.seenMatchIds.delete(id);
+      }
+      const newRequests = requests.filter((person) => !state.seenRequestIds.has(person.id));
+      const newMatches = matches.filter((match) => !state.seenMatchIds.has(match.id));
+      for (const person of requests) state.seenRequestIds.add(person.id);
+      for (const match of matches) state.seenMatchIds.add(match.id);
+      for (const person of newRequests) {
+        notifyDating('New chat request', `${person.name}, ${person.age} wants to chat on Cipher Dating.`, `dating-request-${person.id}`);
+      }
+      for (const match of newMatches) {
+        notifyDating("It's a match!", `You matched with ${match.name}. Open Cipher to chat.`, `dating-match-${match.id}`);
+        state.lastMatch = match;
+      }
+      const requestsChanged =
+        requests.length !== state.requests.length || requests.some((person, index) => person.id !== state.requests[index]?.id);
+      const matchesChanged =
+        matches.length !== state.matches.length || matches.some((match, index) => match.id !== state.matches[index]?.id);
+      if (requestsChanged || matchesChanged) {
+        state.requests = requests;
+        state.matches = matches;
+        state.candidates = state.candidates.filter((profile) => !requests.some((person) => person.id === profile.id));
+        renderBrowse();
+      }
+    } catch (error) {
+      if (error.status === 401) {
+        stopDatingPolling();
+        state.token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderLogin('Your session ended. Sign in again.');
+      }
+      /* Network hiccups are ignored; the next poll tries again. */
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void pollDating();
+  });
+
   async function requestChat(targetId, targetName) {
     if (state.busy) return;
     state.busy = true;
@@ -675,6 +798,7 @@
       const data = await api('/api/dating/request', { method: 'POST', body: { targetId } });
       state.candidates = state.candidates.filter((profile) => profile.id !== targetId);
       if (data.matched && data.match) {
+        state.seenMatchIds.add(data.match.id);
         state.lastMatch = data.match;
         state.matches = [data.match, ...state.matches.filter((match) => match.id !== data.match.id)];
       } else {
@@ -703,6 +827,7 @@
       const data = await api('/api/dating/request/respond', { method: 'POST', body: { fromId, accept } });
       state.requests = state.requests.filter((person) => person.id !== fromId);
       if (accept && data.matched && data.match) {
+        state.seenMatchIds.add(data.match.id);
         state.lastMatch = data.match;
         state.matches = [data.match, ...state.matches.filter((match) => match.id !== data.match.id)];
       } else if (!accept) {
@@ -764,7 +889,15 @@
       await signOutLocal();
       renderLogin();
     });
-    top.append(brand, h('div', 'dating-top-right', who, refreshBtn, editBtn, outBtn));
+    const alertsSupported = typeof Notification !== 'undefined' && globalThis.isSecureContext;
+    const alertBtn = h('button', 'btn btn-secondary btn-xs');
+    alertBtn.type = 'button';
+    alertBtn.append(icon('i-bell'), h('span', null, 'Enable alerts'));
+    alertBtn.classList.toggle('hidden', !alertsSupported || Notification.permission !== 'default');
+    alertBtn.addEventListener('click', () => {
+      void alertPermission();
+    });
+    top.append(brand, h('div', 'dating-top-right', who, alertBtn, refreshBtn, editBtn, outBtn));
     shell.append(top);
 
     if (state.flash) {

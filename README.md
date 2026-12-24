@@ -423,6 +423,11 @@ limits are real:
   your admins. Then new and edited profiles are pending until an admin selects
   Approve or Reject in the Admin review list on the dating page. When
   `ADMIN_USERNAMES` is empty, no review is done and profiles show at once.
+  While the dating page is open and visible, it checks for new items every
+  12 seconds. If browser notifications are allowed (select **Enable alerts** on
+  the dating page when shown), a new chat request or a new match shows a browser
+  notification. Notifications need the dating page open in a tab. They do not
+  arrive when the page is closed.
   Dating profiles, locations, photos, likes, chat requests, and matches are
   stored on the server in plain text; they are not end-to-end encrypted. The
   server does not check age or identity.
